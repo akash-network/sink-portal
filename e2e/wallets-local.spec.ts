@@ -95,16 +95,25 @@ for (const name of ["Phantom", "Solflare", "Backpack"] as const) {
   });
 }
 
-test("missing wallets offer paste and mobile browser links, not false installed choices", async ({
+test("wallet discovery keeps paste and mobile browser links available", async ({
   page,
   isMobile,
+  userAgent,
 }) => {
   const { view, errors } = await setup(page, []);
   await view.connectSolanaButton.click();
-  await expect(view.transferCard).toContainText(
-    "No wallet found in this browser",
-  );
+  if (/Android/i.test(userAgent ?? ""))
+    await expect(
+      page.getByRole("button", { name: "Mobile Wallet Adapter", exact: true }),
+    ).toBeEnabled();
+  else
+    await expect(view.transferCard).toContainText(
+      "No wallet found in this browser",
+    );
   if (isMobile) {
+    await expect(view.transferCard).toContainText(
+      "On mobile, open this page inside your wallet.",
+    );
     for (const name of ["Phantom", "Solflare"]) {
       const icon = view.transferCard
         .getByRole("link", { name: `Open in ${name}` })

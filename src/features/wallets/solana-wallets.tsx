@@ -56,7 +56,7 @@ function WalletList({
       {mobile && state.config && (
         <>
           <p className="help">
-            On iPhone, open this page inside your wallet. You’ll reconnect Akash
+            On mobile, open this page inside your wallet. You’ll reconnect Akash
             and review the transfer there.
           </p>
           {(["Phantom", "Solflare"] as const).map((name) => (

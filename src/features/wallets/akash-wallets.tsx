@@ -168,6 +168,10 @@ function WalletList({ state }: { state: BridgeState }) {
                   id: wallet.walletName,
                   name: wallet.walletPrettyName,
                   connect: async () => {
+                    if (wallet.isModeWalletConnect)
+                      await repo.disconnect(wallet.walletName, true, {
+                        walletconnect: { removeAllPairings: true },
+                      });
                     await repo.connect(wallet.walletName);
                     if (!wallet.isWalletConnected)
                       throw new Error(
