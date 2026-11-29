@@ -28,7 +28,7 @@ archives:
     name_template: "sink-portal_{{ .Version }}"
     formats: [tar.gz]
     files:
-      - dist/**/*
+      - dist/*
       - build/server.cjs
       - package.json
       - package-lock.json
