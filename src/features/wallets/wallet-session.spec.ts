@@ -98,6 +98,7 @@ function mobileSession(
   const mobile = new KeplrMobileClient(keplrMobileInfo);
   mobile.signClient = signClient;
   mobile.initKeplrWCClient(signClient, {});
+  mobile.setDefaultSignOptions({ preferNoSetMemo: true, preferNoSetFee: true });
   const client: unknown = mobile;
   if (!(client instanceof WCClient)) throw new Error("Expected WCClient");
   return {
@@ -170,6 +171,10 @@ it.each([false, true])(
     signClient.request.mockResolvedValueOnce({ ...key, isNanoLedger });
     signClient.request.mockImplementationOnce(async ({ request }) => {
       expect(request.method).toBe(method);
+      expect(request.params.signOptions).toEqual({
+        preferNoSetMemo: true,
+        preferNoSetFee: true,
+      });
       return {
         signed: request.params.signDoc,
         signature: {

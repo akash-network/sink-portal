@@ -116,6 +116,21 @@ export async function akashSigner(
       signDirect: async (address, signDoc) => {
         await checkAccount(address);
         connected();
+        if (mobile) {
+          const response = await mobile.signDirect(
+            chainId,
+            address,
+            signDoc,
+            mobile.defaultSignOptions,
+          );
+          return {
+            ...response,
+            signed: {
+              ...response.signed,
+              accountNumber: BigInt(response.signed.accountNumber.toString()),
+            },
+          };
+        }
         return signer.signDirect(address, signDoc);
       },
     };
@@ -124,6 +139,13 @@ export async function akashSigner(
     signAmino: async (address, signDoc) => {
       await checkAccount(address);
       connected();
+      if (mobile)
+        return mobile.signAmino(
+          chainId,
+          address,
+          signDoc,
+          mobile.defaultSignOptions,
+        );
       return signer.signAmino(address, signDoc);
     },
   };

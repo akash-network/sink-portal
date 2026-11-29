@@ -38,6 +38,7 @@ const cases = [
   { transport: "mobile", ledger: false },
   { transport: "mobile", ledger: true },
 ];
+const signingOptions = { preferNoSetFee: true, preferNoSetMemo: true };
 
 async function setup({
   transport,
@@ -76,7 +77,8 @@ async function setup({
   if (transport === "native") {
     const provider = mock<Keplr>({
       getKey: async () => key,
-      signDirect: async (_chain, address, doc) => {
+      signDirect: async (_chain, address, doc, options) => {
+        expect(options).toEqual(signingOptions);
         signatures();
         const { bodyBytes, authInfoBytes, chainId, accountNumber } = doc;
         if (!bodyBytes || !authInfoBytes || !chainId || !accountNumber)
@@ -92,7 +94,8 @@ async function setup({
           signed: { ...response.signed, accountNumber },
         };
       },
-      signAmino: async (_chain, address, doc) => {
+      signAmino: async (_chain, address, doc, options) => {
+        expect(options).toEqual(signingOptions);
         signatures();
         return amino.signAmino(address, doc);
       },
@@ -122,6 +125,7 @@ async function setup({
     ]);
     signClient.request.mockImplementation(async ({ request }) => {
       if (request.method === "keplr_getKey") return encodedKey;
+      expect(request.params.signOptions).toEqual(signingOptions);
       signatures();
       const { signer, signDoc } = request.params;
       if (request.method === "keplr_signAmino")
@@ -152,6 +156,7 @@ async function setup({
     if (!(candidate instanceof WCClient)) throw new Error("Expected WCClient");
     client = candidate;
   }
+  client.setDefaultSignOptions(signingOptions);
   const signer = await akashSigner({
     client,
     chainId,

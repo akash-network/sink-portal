@@ -20,5 +20,10 @@ export default defineConfig({
       grepInvert: /\[desktop\]/,
       use: { ...devices["iPhone 13"], defaultBrowserType: "chromium" },
     },
+    {
+      name: "android-layout",
+      grepInvert: /\[desktop\]/,
+      use: { ...devices["Pixel 7"], defaultBrowserType: "chromium" },
+    },
   ],
 });
