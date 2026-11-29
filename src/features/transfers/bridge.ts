@@ -12,6 +12,7 @@ import {
   MsgSink,
 } from "@akashnetwork/chain-sdk/private-types/akash.v1";
 import { akashAddress } from "../../../shared/id";
+import { assertCurrentBuild } from "../../lib/build";
 import {
   SINK_MSG_TYPE,
   sinkAminoTypes,
@@ -340,6 +341,7 @@ export async function signDeposit(
     (await client.getChainId()) !== intent.config.network.chainId
   )
     throw new Error("Wallet account or Akash chain changed");
+  await assertCurrentBuild();
   const raw = await client.sign(
     intent.sender,
     [

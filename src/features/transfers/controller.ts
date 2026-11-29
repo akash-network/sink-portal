@@ -619,8 +619,7 @@ async function transfer() {
         submissions = loadSubmissions(localStorage);
       },
       broadcast: async (bytes) => {
-        const latestSigner = await currentWallet.getSigner();
-        const latestAddress = await signerAddress(latestSigner);
+        const latestAddress = await signerAddress(liveSigner);
         if (
           generation !== intent.generation ||
           latestAddress !== intent.sender ||

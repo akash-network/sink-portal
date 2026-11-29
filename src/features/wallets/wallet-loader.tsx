@@ -21,10 +21,6 @@ export class WalletLoader extends Component<
         </div>
       );
     }
-    return (
-      <Suspense fallback={<p role="status">Loading wallets…</p>}>
-        {this.props.children}
-      </Suspense>
-    );
+    return <Suspense fallback={null}>{this.props.children}</Suspense>;
   }
 }

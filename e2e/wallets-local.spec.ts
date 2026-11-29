@@ -18,6 +18,10 @@ async function setup(
 ) {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  const terms = page.getByRole("dialog", { name: "Before you migrate" });
+  await page.addLocatorHandler(terms, async () => {
+    await terms.getByRole("button", { name: "I agree and continue" }).click();
+  });
   const wallets = await injectWallets(page, {
     akash: await unfundedAkashWallet(),
     keplr,

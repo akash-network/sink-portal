@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
-import { walletNetwork } from "./wallet-network";
+import { walletNetwork, walletQuota } from "./wallet-network";
 
 const root = resolve("dist");
 const types: Record<string, string> = {
@@ -10,6 +10,7 @@ const types: Record<string, string> = {
   ".css": "text/css",
   ".svg": "image/svg+xml",
   ".woff2": "font/woff2",
+  ".json": "application/json",
 };
 createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://localhost");
@@ -20,6 +21,11 @@ createServer(async (req, res) => {
   if (url.pathname === "/api/config") {
     res.setHeader("Content-Type", "application/json");
     res.end(JSON.stringify(walletNetwork()));
+    return;
+  }
+  if (url.pathname === "/api/quota") {
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify(walletQuota(url.searchParams.get("sender"))));
     return;
   }
   if (
