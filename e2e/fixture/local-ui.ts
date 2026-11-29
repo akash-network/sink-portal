@@ -12,6 +12,7 @@ const contentTypes: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
   ".svg": "image/svg+xml",
   ".woff2": "font/woff2",
+  ".json": "application/json",
 };
 // The body changes, so headers that describe the deployed body must go.
 const bodyHeaders = [

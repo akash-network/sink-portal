@@ -17,6 +17,8 @@ test("portal serves its build, bounds the proxy, and fails unavailable chains wi
     join(dist, "index.html"),
     "<!doctype html><title>Portal build</title>",
   );
+  await writeFile(join(dist, "build.json"), '{"id":"current-build"}');
+  await writeFile(join(dist, "app.js"), "/* portal build */");
   const requests: {
     method: string | undefined;
     url: string | undefined;
@@ -76,6 +78,12 @@ test("portal serves its build, bounds the proxy, and fails unavailable chains wi
   const home = await fetch(origin);
   assert.equal(home.status, 200);
   assert.match(await home.text(), /Portal build/);
+  assert.equal(home.headers.get("cache-control"), "no-store");
+  for (const path of ["/app.js", "/build.json"]) {
+    const asset = await fetch(`${origin}${path}`);
+    assert.equal(asset.status, 200);
+    assert.equal(asset.headers.get("cache-control"), "no-store");
+  }
   assert.match(
     home.headers.get("content-security-policy") ?? "",
     /script-src 'self'/,

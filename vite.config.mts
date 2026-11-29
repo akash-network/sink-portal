@@ -3,6 +3,7 @@ import react from "@vitejs/plugin-react";
 import tailwind from "@tailwindcss/postcss";
 import { defineConfig, loadEnv, type UserConfig } from "vite";
 import { themeScript } from "./scripts/theme-plugin.mts";
+import { buildVersion } from "./scripts/build-version-plugin.mts";
 
 const inject = {
   Buffer: ["buffer", "Buffer"],
@@ -22,7 +23,7 @@ export default defineConfig(({ mode }): UserConfig => {
   );
 
   return {
-    plugins: [react(), themeScript()],
+    plugins: [react(), themeScript(), buildVersion()],
     cacheDir: ".cache/vite",
     resolve: {
       alias: {
