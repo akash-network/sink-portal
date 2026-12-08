@@ -28,7 +28,7 @@ cp .env.example .env.local
 
 `.npmrc` sets `min-release-age=7` and `ignore-scripts=true`. npm installs only
 package versions published at least seven days earlier, including transitive
-dependencies, and runs no install scripts. Use npm 11.11 or later (Node 24.14.1
+dependencies, and runs no install scripts. Use npm 11.10 or later (Node 24.14.1
 and later bundle it); older npm ignores `min-release-age`. No dependency needs an
 install script: `bigint-buffer` and `tiny-secp256k1` fall back to JavaScript.
 
@@ -148,9 +148,13 @@ tag can. Bump it with node. To check a release locally:
 Renovate (`.github/renovate.json`) opens update PRs for npm packages, the Node.js image and
 `.nvmrc`, and the pinned GitHub Actions. It raises an update only after the release is seven
 days old, security fixes included, and keeps Node.js on the 24 LTS line. Major updates wait
-for approval on the Dependency Dashboard issue. Weekly lock file maintenance refreshes
-transitive packages under the same `.npmrc` age limit. Renovate does not update the chain-sdk
+for approval on the Dependency Dashboard issue. Renovate does not update the chain-sdk
 tarball; `CHAIN_SDK_REF` moves with node.
+
+Lock file maintenance is off: Renovate rebuilds the lock file from scratch, which needs the
+packed chain-sdk, and only CI packs it. To refresh transitive packages, run `npm run sdk`,
+`node scripts/unpin-sdk.mjs` and `npm update`; the `.npmrc` age limit still applies. Turn
+lock file maintenance on once chain-sdk with x/sink is published to npm.
 
 To ship an urgent fix sooner, tick it on the Dependency Dashboard and add
 `min-release-age-exclude[]=<package>` to `.npmrc` for that update only.
