@@ -68,9 +68,9 @@ export function saveDraft(draft: WalletDraft | null) {
   }
 }
 export function takeDraft(networkKey: string): WalletDraft | null {
-  let text: string | null = null;
+  let link: string | null = null;
   if (location.hash.startsWith("#wallet?")) {
-    text = new URLSearchParams(location.hash.slice("#wallet?".length)).get(
+    link = new URLSearchParams(location.hash.slice("#wallet?".length)).get(
       "draft",
     );
     history.replaceState(
@@ -79,15 +79,20 @@ export function takeDraft(networkKey: string): WalletDraft | null {
       `${location.pathname}${location.search}#transfer`,
     );
     window.dispatchEvent(new HashChangeEvent("hashchange"));
-  } else {
-    try {
-      text = sessionStorage.getItem(key);
-    } catch {
-      /* Storage may be unavailable. */
-    }
+  }
+  let session: string | null = null;
+  try {
+    session = sessionStorage.getItem(key);
+  } catch {
+    /* Storage may be unavailable. */
   }
   saveDraft(null);
-  return text ? parseDraft(text, networkKey) : null;
+  // This tab's own draft wins. Anyone can write a link, so a link only suggests an
+  // amount; the destination comes from this browser.
+  const own = session ? parseDraft(session, networkKey) : null;
+  if (own) return own;
+  const draft = link ? parseDraft(link, networkKey) : null;
+  return draft && { ...draft, recipient: "" };
 }
 export function mobileWalletUrl(
   wallet: "Phantom" | "Solflare",
@@ -95,9 +100,10 @@ export function mobileWalletUrl(
   origin = location.origin,
 ): string {
   const draft = draftFromState(state);
-  const target = new URL(location.pathname, origin);
+  // The app is served at "/". A path such as "//host/" would resolve to another origin.
+  const target = new URL("/", origin);
   target.hash = draft
-    ? `wallet?${new URLSearchParams({ draft: JSON.stringify(draft) })}`
+    ? `wallet?${new URLSearchParams({ draft: JSON.stringify({ ...draft, recipient: "" }) })}`
     : "transfer";
   const base =
     wallet === "Phantom"

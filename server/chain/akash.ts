@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { Comet38Client, HttpClient } from "@cosmjs/tendermint-rpc";
+import type { Comet38Client } from "@cosmjs/tendermint-rpc";
 import { QueryClient } from "@cosmjs/stargate";
 import { QueryEpochInfosResponse } from "@akashnetwork/chain-sdk/private-types/akash.v1beta1";
 import {
@@ -15,6 +15,7 @@ import {
   QueryAccountRequest,
   QueryAccountResponse,
 } from "@akashnetwork/chain-sdk/private-types/akash.v1";
+import { akashComet } from "../upstream";
 import { coinAmount, decodeRecord } from "./records";
 import { sinkIdParts, ownerBytes, type SinkId } from "./id";
 export class SinkRecordNotFoundError extends Error {}
@@ -27,7 +28,7 @@ export class AkashClient {
     private readonly chainId: string,
     private readonly maxAgeSeconds: number,
   ) {
-    this.comet = Comet38Client.create(new HttpClient(url, 15_000));
+    this.comet = akashComet(url, 15_000);
     this.query = new QueryClient(this.comet);
   }
   close() {

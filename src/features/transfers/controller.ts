@@ -39,6 +39,7 @@ import {
   parseHistory,
   parseLookup,
   parseReceipt,
+  parseRecipient,
   parseStatus,
   publicKey,
   serverNow,
@@ -525,15 +526,39 @@ function setMax() {
 function retry(txHash: string) {
   const saved = visible().find((item) => submissionId(item) === txHash);
   if (!saved || phase !== "idle") return;
-  if (!transferStatus(saved, observation(saved)).retryable) return;
+  const entry = observation(saved);
+  if (!transferStatus(saved, entry).retryable) return;
+  // Solana voids every transfer to this destination, so offer only the amount.
+  const refused =
+    entry?.receipt?.kind === "deposit" &&
+    entry.receipt.solana.kind === "voided" &&
+    entry.receipt.solana.reason === "invalid_recipient";
+  // A discovered record's address comes only from the RPC's unproven answer.
+  // Only a transfer signed in this browser can supply the destination.
+  const unsigned = saved.txHash === null;
   invalidate();
   solana = null;
-  destination = { text: saved.recipient, source: "retry", wallet: null };
+  destination =
+    refused || unsigned
+      ? { text: "", source: null, wallet: null }
+      : { text: saved.recipient, source: "retry", wallet: null };
   amountText = formatAmount(saved.amountUakt, style.decimal);
   retryOf = saved.transferId ?? shortenIdentifier(submissionId(saved));
   result = null;
   clearNotice();
-  emit();
+  if (refused)
+    say(
+      "solana",
+      "Solana can’t deliver AKT to the earlier address. Enter your Solana wallet address.",
+      "info",
+    );
+  else if (unsigned)
+    say(
+      "solana",
+      "This transfer wasn’t sent from this browser. Enter your Solana wallet address.",
+      "info",
+    );
+  else emit();
 }
 function finishResult() {
   if (phase !== "idle") return;
@@ -576,6 +601,20 @@ async function transfer() {
     if (generation !== requestGeneration)
       throw new Error("Transfer settings changed. Review and submit again.");
     if (!next.limits.enabled) throw new Error("New deposits are paused");
+    const recipient = parseRecipient(
+      await api(
+        `/api/recipient?address=${encodeURIComponent(checked.address)}`,
+      ),
+      checked.address,
+    );
+    if (recipient.reason === "not_a_wallet")
+      throw new Error(
+        "Solana can’t deliver AKT to this address. It belongs to a token, stake or program account, not a wallet. Enter your Solana wallet address.",
+      );
+    if (recipient.reason === "token_account_unusable")
+      throw new Error(
+        "This wallet’s AKT token account can’t receive AKT. Use another Solana wallet address.",
+      );
     const value = amount();
     if (value < BigInt(next.limits.minTransferUakt))
       throw new Error("Amount is below the per-transfer minimum");

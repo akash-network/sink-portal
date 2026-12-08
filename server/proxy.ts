@@ -212,14 +212,20 @@ export function restPath(url: URL) {
   return path + url.search;
 }
 
-async function forward(response: ServerResponse, url: string, body?: string) {
+async function forward(
+  response: ServerResponse,
+  closed: AbortSignal,
+  url: string,
+  body?: string,
+) {
   try {
     const upstream = await fetch(url, {
       method: body === undefined ? "GET" : "POST",
       ...(body === undefined
         ? {}
         : { body, headers: { "Content-Type": "application/json" } }),
-      signal: AbortSignal.timeout(12_000),
+      // Stop reading upstream once the client has gone.
+      signal: AbortSignal.any([closed, AbortSignal.timeout(12_000)]),
       redirect: "error",
     });
     if (!upstream.body) throw new Error("empty upstream response");
@@ -237,10 +243,11 @@ async function forward(response: ServerResponse, url: string, body?: string) {
     response.setHeader("Content-Type", "application/json");
     response.end(output);
   } catch (error) {
-    logFailure("portal-proxy-failed", error, {
-      method: body === undefined ? "GET" : "POST",
-      upstream: new URL(url).pathname,
-    });
+    if (!closed.aborted)
+      logFailure("portal-proxy-failed", error, {
+        method: body === undefined ? "GET" : "POST",
+        upstream: new URL(url).pathname,
+      });
     throw new ApiFailure(503, "Akash endpoint is temporarily unavailable");
   }
 }
@@ -253,6 +260,7 @@ export async function proxyRequest(
     akashRpc: string;
     akashRest: string;
     allowedOrigins: ReadonlySet<string>;
+    closed: AbortSignal;
   },
 ) {
   assertOrigin(request.headers.origin, options.allowedOrigins);
@@ -278,15 +286,24 @@ export async function proxyRequest(
   if (rpcStatus) {
     if (request.method !== "GET")
       throw new ApiFailure(400, "Status is read-only");
-    await forward(response, `${options.akashRpc}/status`);
+    await forward(response, options.closed, `${options.akashRpc}/status`);
   } else if (rpc) {
     if (request.method !== "POST" || url.search)
       throw new ApiFailure(400, "RPC requires POST");
     const body = rpcRequest(await readJson(request));
-    await forward(response, options.akashRpc, JSON.stringify(body));
+    await forward(
+      response,
+      options.closed,
+      options.akashRpc,
+      JSON.stringify(body),
+    );
   } else {
     if (request.method !== "GET")
       throw new ApiFailure(400, "REST is read-only");
-    await forward(response, `${options.akashRest}${restPath(url)}`);
+    await forward(
+      response,
+      options.closed,
+      `${options.akashRest}${restPath(url)}`,
+    );
   }
 }

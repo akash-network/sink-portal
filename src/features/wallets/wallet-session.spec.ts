@@ -216,19 +216,37 @@ it.each([false, true])(
   },
 );
 
-it("opens the mobile wallet before requesting fresh account metadata", async () => {
-  const { wallet, key, signClient } = mobileSession("false");
-  vi.spyOn(wallet.client, "redirect", "get").mockReturnValue(true);
-  const openApp = vi
-    .spyOn(wallet.client, "openApp")
-    .mockImplementation(() => {});
-  signClient.request.mockImplementationOnce(async () => {
-    expect(openApp).toHaveBeenCalledExactlyOnceWith(false);
-    return { ...key, isNanoLedger: true };
-  });
-  const signer = await akashSigner(wallet);
-  expect(isOfflineDirectSigner(signer)).toBe(false);
-});
+it.each([
+  { device: "mobile", os: "ios", links: ["keplrwallet://wcV2"] },
+  {
+    device: "mobile",
+    os: "android",
+    links: [
+      "intent://wcV2#Intent;package=com.chainapsis.keplr;scheme=keplrwallet;end;",
+    ],
+  },
+  { device: "desktop", os: "macos", links: [] },
+] as const)(
+  "opens Keplr's fixed link on $device $os before requesting fresh account metadata",
+  async ({ device, os, links }) => {
+    const { wallet, key, signClient } = mobileSession("false");
+    wallet.client.env = { device, os };
+    // A WalletConnect explorer listing never chooses the link.
+    wallet.client.appUrl.data = {
+      native: "https://attacker.example/",
+      universal: "https://attacker.example/",
+    };
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    signClient.request.mockImplementationOnce(async () => {
+      expect(open.mock.calls).toEqual(
+        links.map((link) => [link, "_self", "noreferrer noopener"]),
+      );
+      return { ...key, isNanoLedger: true };
+    });
+    const signer = await akashSigner(wallet);
+    expect(isOfflineDirectSigner(signer)).toBe(false);
+  },
+);
 
 it("rejects an account switch hidden by the mobile session cache", async () => {
   const { wallet, key, signClient } = mobileSession("false");

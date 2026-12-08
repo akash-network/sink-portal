@@ -3,7 +3,15 @@ import { anchorId } from "./chain/records";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { BN, Program, web3, type IdlAccounts } from "@coral-xyz/anchor";
-import { MintLayout, TOKEN_PROGRAM_ID } from "@solana/spl-token";
+import {
+  ACCOUNT_SIZE,
+  AccountLayout,
+  AccountState,
+  MintLayout,
+  TOKEN_2022_PROGRAM_ID,
+  TOKEN_PROGRAM_ID,
+  getAssociatedTokenAddressSync,
+} from "@solana/spl-token";
 import idl from "./chain/idls/akt.json";
 import type { Akt } from "./chain/idls/akt";
 import {
@@ -99,6 +107,9 @@ async function fixture(t: TestContext) {
     record,
     accounts,
     blocks,
+    program,
+    config,
+    info,
     observer: new SolanaObserver(rpc, config),
   };
 }
@@ -115,6 +126,7 @@ test("portal reads finalized mint without requiring pruned block evidence", asyn
   assert.deepEqual(await f.observer.deployment(), {
     contextSlot: 110n,
     bridgeEnabled: true,
+    perTransferMax: 100n,
   });
 });
 
@@ -164,4 +176,145 @@ test("mint quota resets only when finalized Solana time enters a new UTC day", a
   });
   t.mock.method(f.rpc, "getBlockTime", async () => null);
   await assert.rejects(f.observer.mintQuota());
+});
+
+test("void reasons survive finalized observation", async (t) => {
+  for (const [reason, expected] of [
+    [{ invalidRecipient: {} }, "invalid_recipient"],
+    [{ governance: {} }, "governance"],
+  ] as const) {
+    const f = await fixture(t);
+    f.accounts[4] = f.info(
+      await f.program.coder.accounts.encode("transferStatus", {
+        id: anchorId(f.record.id),
+        proofHeight: new BN(3),
+        resolvedAtSlot: new BN(100),
+        outcome: { voided: { reason } },
+      }),
+    );
+    const result = await f.observer.observeFinalized(f.record);
+    assert.equal(result.kind === "resolved" && result.voidReason, expected);
+  }
+});
+
+test("recipient check mirrors the mint program's recipient rule", async (t) => {
+  const f = await fixture(t);
+  const vault = web3.PublicKey.findProgramAddressSync(
+    [Buffer.from("vault")],
+    web3.Keypair.generate().publicKey,
+  )[0];
+  f.accounts[2] = f.info(
+    await f.program.coder.accounts.encode("bridgeConfig", {
+      lightClientProgram: f.config.lightClientProgram,
+      chainId: f.config.akashChainId,
+      policy: {
+        perTransferMax: new BN(100),
+        dailyMintCap: new BN(1000),
+        vaults: [vault],
+      },
+      mintDay: new BN(1),
+      mintedToday: new BN(60),
+    }),
+  );
+  // Answers each extra key the observer asks for; the deployment accounts come first.
+  const state = new Map<string, web3.AccountInfo<Buffer> | null>();
+  t.mock.method(
+    f.rpc,
+    "getMultipleAccountsInfoAndContext",
+    async (keys: web3.PublicKey[]) => ({
+      context: { slot: 110 },
+      value: [
+        ...f.accounts.slice(0, 4),
+        ...keys.slice(4).map((key) => state.get(key.toBase58()) ?? null),
+      ],
+    }),
+  );
+  const tokenAccount = (
+    mint: web3.PublicKey,
+    owner: web3.PublicKey,
+    tokenState = AccountState.Initialized,
+  ) => {
+    const data = Buffer.alloc(ACCOUNT_SIZE);
+    AccountLayout.encode(
+      {
+        mint,
+        owner,
+        amount: 0n,
+        delegateOption: 0,
+        delegate: web3.PublicKey.default,
+        state: tokenState,
+        isNativeOption: 0,
+        isNative: 0n,
+        delegatedAmount: 0n,
+        closeAuthorityOption: 0,
+        closeAuthority: web3.PublicKey.default,
+      },
+      data,
+    );
+    return f.info(data, TOKEN_PROGRAM_ID);
+  };
+  const check = async (
+    recipient: web3.PublicKey,
+    account: web3.AccountInfo<Buffer> | null,
+    ata: web3.AccountInfo<Buffer> | null = null,
+  ) => {
+    state.clear();
+    state.set(recipient.toBase58(), account);
+    state.set(
+      getAssociatedTokenAddressSync(f.config.mint, recipient, true).toBase58(),
+      ata,
+    );
+    return f.observer.recipient(recipient);
+  };
+  const wallet = web3.Keypair.generate().publicKey;
+  const funded = f.info(Buffer.alloc(0), web3.SystemProgram.programId);
+  const mintAuthority = web3.PublicKey.findProgramAddressSync(
+    [Buffer.from("mint_authority")],
+    f.config.programId,
+  )[0];
+
+  // Accepted: a new or funded wallet with no AKT account, an existing AKT
+  // account of the wallet, a prefunded empty ATA address, and a policy vault.
+  assert.equal(await check(wallet, null), null);
+  assert.equal(await check(wallet, funded), null);
+  assert.equal(
+    await check(wallet, funded, tokenAccount(f.config.mint, wallet)),
+    null,
+  );
+  assert.equal(await check(wallet, funded, funded), null);
+  assert.equal(await check(vault, f.info(Buffer.alloc(8))), null);
+
+  // Not a wallet: token accounts at keypair addresses, executable programs, other
+  // program-owned accounts, off-curve keys outside the vault list, the zero key and
+  // the mint authority.
+  for (const [recipient, account] of [
+    [wallet, f.info(Buffer.alloc(ACCOUNT_SIZE), TOKEN_PROGRAM_ID)],
+    [wallet, f.info(Buffer.alloc(ACCOUNT_SIZE), TOKEN_2022_PROGRAM_ID)],
+    [wallet, { ...funded, executable: true }],
+    [wallet, f.info(Buffer.alloc(200), web3.StakeProgram.programId)],
+    [mintAuthority, null],
+    [web3.PublicKey.default, null],
+    [f.config.programId, { ...funded, executable: true }],
+  ] as const)
+    assert.equal(
+      await check(recipient, account),
+      "not_a_wallet",
+      recipient.toBase58(),
+    );
+  const offCurve = web3.PublicKey.findProgramAddressSync(
+    [Buffer.from("other")],
+    web3.Keypair.generate().publicKey,
+  )[0];
+  assert.equal(await check(offCurve, null), "not_a_wallet");
+
+  // A wallet whose AKT account is frozen, owned by someone else, for another mint,
+  // under another token program, or holding data while System-owned voids.
+  for (const ata of [
+    tokenAccount(f.config.mint, wallet, AccountState.Frozen),
+    tokenAccount(f.config.mint, web3.Keypair.generate().publicKey),
+    tokenAccount(web3.Keypair.generate().publicKey, wallet),
+    { ...tokenAccount(f.config.mint, wallet), owner: TOKEN_2022_PROGRAM_ID },
+    f.info(Buffer.alloc(1), web3.SystemProgram.programId),
+  ])
+    assert.equal(await check(wallet, funded, ata), "token_account_unusable");
 });

@@ -53,6 +53,19 @@ function akashChain(
     },
   };
 }
+function keplrMobileWallet() {
+  // Earlier versions could save a deep link from the explorer listing. WalletConnect
+  // would reopen it on the next request, including one from a restored session.
+  localStorage.removeItem("WALLETCONNECT_DEEPLINK_CHOICE");
+  const wallet = new KeplrMobileWallet(keplrMobileInfo);
+  const Client = wallet.WCClient;
+  // Cosmos Kit prefers app links from the WalletConnect explorer listing to
+  // keplrMobileInfo. An empty listing keeps Keplr's fixed links.
+  wallet.WCClient = class extends Client {
+    wcCloudInfo = { mobile: {} };
+  };
+  return wallet;
+}
 const assets: ProviderProps["assetLists"] = [
   {
     chain_name: "akash",
@@ -168,10 +181,13 @@ function WalletList({ state }: { state: BridgeState }) {
                   id: wallet.walletName,
                   name: wallet.walletPrettyName,
                   connect: async () => {
-                    if (wallet.isModeWalletConnect)
+                    if (wallet.isModeWalletConnect) {
+                      // WalletConnect reopens a saved deep link on every request.
+                      localStorage.removeItem("WALLETCONNECT_DEEPLINK_CHOICE");
                       await repo.disconnect(wallet.walletName, true, {
                         walletconnect: { removeAllPairings: true },
                       });
+                    }
                     await repo.connect(wallet.walletName);
                     if (!wallet.isWalletConnected)
                       throw new Error(
@@ -227,7 +243,7 @@ export default function AkashWallets({
   const wallets = useMemo(
     () => [
       new KeplrExtensionWallet(keplrExtensionInfo),
-      ...(projectId ? [new KeplrMobileWallet(keplrMobileInfo)] : []),
+      ...(projectId ? [keplrMobileWallet()] : []),
     ],
     [],
   );

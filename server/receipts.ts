@@ -38,10 +38,12 @@ import type {
   DiscoveredSubmission,
   NetworkIdentity,
   ReceiptLookup,
+  RecipientCheck,
   SolanaReceipt,
   TransferHistory,
 } from "../shared/contracts";
 import type { PortalConfig } from "./config";
+import { upstreamFetch } from "./upstream";
 import { pda, LE64 } from "./chain/addresses";
 import { quotaSchema, type Quota } from "../shared/quota";
 import { accountQuota, quotaReset } from "./quota";
@@ -94,15 +96,37 @@ export function networkIdentity(
   };
 }
 
-async function context(akash: AkashClient, config: PortalConfig) {
-  const genesis = await akash.comet.genesis();
-  assert.equal(genesis.chainId, config.akash.chainId, "wrong Akash genesis");
-  const genesisTime = toRfc3339WithNanoseconds(genesis.genesisTime);
-  assert.equal(
-    genesisTime,
+// The genesis document is immutable but can be megabytes. Verify it once per configured
+// identity and again after the interval, instead of downloading it on every request.
+const GENESIS_RECHECK_MS = 5 * 60_000;
+let verifiedGenesis:
+  { key: string; expires: number; time: Promise<string> } | undefined;
+
+function akashGenesisTime(akash: AkashClient, config: PortalConfig) {
+  const key = JSON.stringify([
+    config.akash.rpcUrl,
+    config.akash.chainId,
     config.akash.genesisTime,
-    "wrong Akash genesis time",
-  );
+  ]);
+  const now = Date.now();
+  if (verifiedGenesis?.key === key && verifiedGenesis.expires > now)
+    return verifiedGenesis.time;
+  const time = akash.comet.genesis().then((genesis) => {
+    assert.equal(genesis.chainId, config.akash.chainId, "wrong Akash genesis");
+    const value = toRfc3339WithNanoseconds(genesis.genesisTime);
+    assert.equal(value, config.akash.genesisTime, "wrong Akash genesis time");
+    return value;
+  });
+  const entry = { key, expires: now + GENESIS_RECHECK_MS, time };
+  verifiedGenesis = entry;
+  time.catch(() => {
+    if (verifiedGenesis === entry) verifiedGenesis = undefined;
+  });
+  return time;
+}
+
+async function context(akash: AkashClient, config: PortalConfig) {
+  const genesisTime = await akashGenesisTime(akash, config);
   const network = networkIdentity({
     chainId: config.akash.chainId,
     akashGenesisTime: genesisTime,
@@ -114,17 +138,20 @@ async function context(akash: AkashClient, config: PortalConfig) {
       createHash("sha256").update("sink").digest().subarray(0, 20),
     ),
   });
+  return { network, ...solanaObserver(config) };
+}
+
+function solanaObserver(config: PortalConfig) {
   const connection = new web3.Connection(config.solana.rpcUrl, {
     commitment: "finalized",
     disableRetryOnRateLimit: true,
-    fetch: (url, init) =>
-      fetch(url, { ...init, signal: AbortSignal.timeout(12_000) }),
+    fetch: upstreamFetch(12_000),
   });
   const observer = new SolanaObserver(connection, {
     ...config.solana,
     akashChainId: config.akash.chainId,
   });
-  return { network, observer, connection };
+  return { observer, connection };
 }
 
 export function clientStatus(input: {
@@ -197,11 +224,20 @@ export function maxEpochAccountAmountUakt(params: Sink_Params) {
 export function bridgeLimits(
   params: Sink_Params,
   bridgeEnabled: boolean,
+  mintMaxPerTransfer: bigint,
 ): BridgeConfig["limits"] {
+  const minimum = BigInt(minTransferUakt(params));
+  const maximum = coinAmount(params.maxAmountPerTransfer, true);
+  // Solana mints at most its per-transfer cap; a larger deposit stays pending until
+  // that policy changes, so the portal never offers one.
+  const mintable = mintMaxPerTransfer > 0n && mintMaxPerTransfer >= minimum;
   return {
-    enabled: params.enabled && bridgeEnabled,
-    minTransferUakt: minTransferUakt(params),
-    maxTransferUakt: coinAmount(params.maxAmountPerTransfer, true).toString(),
+    enabled: params.enabled && bridgeEnabled && mintable,
+    minTransferUakt: minimum.toString(),
+    maxTransferUakt: (mintable && mintMaxPerTransfer < maximum
+      ? mintMaxPerTransfer
+      : maximum
+    ).toString(),
     maxEpochAmountTotalUakt: coinAmount(
       params.maxTransferAmountPerEpoch,
       true,
@@ -242,6 +278,7 @@ export async function bridgeConfig(
       limits: bridgeLimits(
         state.params,
         deployment.bridgeEnabled && state.epoch > 0n,
+        deployment.perTransferMax,
       ),
       client,
     };
@@ -518,18 +555,22 @@ export async function bridgeReceipt(
     let solana: SolanaReceipt;
     try {
       const observed = await observer.observeFinalized(record);
-      solana =
-        observed.kind === "absent"
-          ? { kind: "absent", contextSlot: observed.contextSlot.toString() }
-          : {
-              kind:
-                observed.outcome === Outcome.OUTCOME_MINTED
-                  ? "minted"
-                  : "voided",
-              contextSlot: observed.contextSlot.toString(),
-              resolvedSlot: observed.slot.toString(),
-              proofHeight: observed.proofHeight.toString(),
-            };
+      if (observed.kind === "absent")
+        solana = {
+          kind: "absent",
+          contextSlot: observed.contextSlot.toString(),
+        };
+      else {
+        const slots = {
+          contextSlot: observed.contextSlot.toString(),
+          resolvedSlot: observed.slot.toString(),
+          proofHeight: observed.proofHeight.toString(),
+        };
+        solana =
+          observed.outcome === Outcome.OUTCOME_MINTED
+            ? { kind: "minted", ...slots }
+            : { kind: "voided", reason: observed.voidReason, ...slots };
+      }
     } catch (error) {
       if (!(error instanceof SolanaUnavailableError)) throw error;
       solana = {
@@ -563,14 +604,46 @@ export function walletHistoryAddress(params: URLSearchParams) {
   }
 }
 
+export function recipientAddress(params: URLSearchParams) {
+  try {
+    const entries = [...params.entries()];
+    assert.equal(entries.length, 1);
+    const [key, address] = entries[0];
+    assert.equal(key, "address");
+    assert.ok(address.length <= 44);
+    assert.equal(new web3.PublicKey(address).toBase58(), address);
+    return address;
+  } catch {
+    throw new ApiFailure(400, "A canonical Solana address is required");
+  }
+}
+
+// Reads only Solana. The check narrows, but cannot close, the window in which
+// the destination account changes before the mint.
+export async function recipientCheck(
+  config: PortalConfig,
+  address: string,
+): Promise<RecipientCheck> {
+  const { observer } = solanaObserver(config);
+  const reason = await observer.recipient(new web3.PublicKey(address));
+  return { version: 1, address, accepted: reason === null, reason };
+}
+
 const HISTORY_LIMIT = 100;
+// Committed block times never change, so history reads share them per network.
+const BLOCK_TIMES_LIMIT = 10_000;
+const blockTimes = new Map<string, string>();
+
 export async function ownerHistory(
   akash: Pick<AkashClient, "transfers" | "comet">,
   network: NetworkIdentity,
   sender: string,
   height: number,
+  knownTimes = new Map<string, string>(),
+  signal?: AbortSignal,
 ): Promise<TransferHistory> {
   ownerBytes(sender);
+  signal?.throwIfAborted();
   const page = await akash.transfers(height, {
     owner: sender,
     limit: HISTORY_LIMIT,
@@ -611,12 +684,19 @@ export async function ownerHistory(
         Number.isSafeInteger(blockHeight),
         "historical height cannot be represented by RPC client",
       );
+      const known = `${network.networkKey}\n${blockHeight}`;
       if (blockHeight < base) createdAt = null;
+      else if (knownTimes.has(known)) createdAt = knownTimes.get(known) ?? null;
       else {
+        // History reads one block per height; stop once the request is over.
+        signal?.throwIfAborted();
         const block = (await akash.comet.block(blockHeight)).block.header;
         assert.equal(block.chainId, network.chainId);
         assert.equal(block.height, blockHeight);
         createdAt = block.time.toISOString();
+        if (knownTimes.size >= BLOCK_TIMES_LIMIT)
+          knownTimes.delete(knownTimes.keys().next().value ?? "");
+        knownTimes.set(known, createdAt);
       }
       times.set(deposit.height, createdAt);
     }
@@ -639,7 +719,11 @@ export async function ownerHistory(
     truncated: page.nextKey.length > 0,
   };
 }
-export async function walletTransfers(sender: string, config: PortalConfig) {
+export async function walletTransfers(
+  sender: string,
+  config: PortalConfig,
+  signal?: AbortSignal,
+) {
   const akash = new AkashClient(
     config.akash.rpcUrl,
     config.akash.chainId,
@@ -648,7 +732,14 @@ export async function walletTransfers(sender: string, config: PortalConfig) {
   try {
     const { network } = await context(akash, config),
       state = await akash.state();
-    return await ownerHistory(akash, network, sender, state.height);
+    return await ownerHistory(
+      akash,
+      network,
+      sender,
+      state.height,
+      blockTimes,
+      signal,
+    );
   } finally {
     akash.close();
   }

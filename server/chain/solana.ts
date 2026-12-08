@@ -1,7 +1,16 @@
 import { Outcome } from "@akashnetwork/chain-sdk/private-types/akash.v1";
 import { Program, web3, type IdlAccounts } from "@coral-xyz/anchor";
-import { TOKEN_PROGRAM_ID, unpackMint } from "@solana/spl-token";
+import {
+  ACCOUNT_SIZE,
+  AccountLayout,
+  AccountState,
+  TOKEN_2022_PROGRAM_ID,
+  TOKEN_PROGRAM_ID,
+  getAssociatedTokenAddressSync,
+  unpackMint,
+} from "@solana/spl-token";
 import assert from "node:assert/strict";
+import type { RecipientCheck, VoidReason } from "../../shared/contracts";
 import idl from "./idls/akt.json";
 import type { Akt } from "./idls/akt";
 import { decodeRecord, statusAddress, matchesAnchorId } from "./records";
@@ -16,9 +25,29 @@ export type FinalizedObserved =
       address: web3.PublicKey;
       status: TransferStatus;
       outcome: Outcome;
+      voidReason: VoidReason | null;
       slot: bigint;
       proofHeight: bigint;
     };
+
+// Mirrors ata_usable in mint_transfer: an existing AKT token account must be an
+// initialized legacy-Token account of the recipient, or mint_transfer voids.
+function ataUsable(
+  ata: web3.AccountInfo<Buffer> | null,
+  mint: web3.PublicKey,
+  recipient: web3.PublicKey,
+) {
+  if (!ata || ata.owner.equals(web3.SystemProgram.programId))
+    return !ata || ata.data.length === 0;
+  if (!ata.owner.equals(TOKEN_PROGRAM_ID) || ata.data.length !== ACCOUNT_SIZE)
+    return false;
+  const token = AccountLayout.decode(ata.data);
+  return (
+    token.mint.equals(mint) &&
+    token.owner.equals(recipient) &&
+    token.state === AccountState.Initialized
+  );
+}
 
 export class SolanaUnavailableError extends Error {}
 
@@ -79,7 +108,9 @@ export class SolanaObserver {
     )[0];
   }
 
-  private async finalizedAccounts(address?: web3.PublicKey) {
+  // Reads the deployment accounts, plus any extra accounts, in one finalized
+  // snapshot. extra holds those accounts in order; null where absent.
+  private async finalizedAccounts(extra: web3.PublicKey[] = []) {
     assert.equal(
       await rpcRead(() => this.rpc.getGenesisHash()),
       this.config.genesisHash,
@@ -92,7 +123,7 @@ export class SolanaObserver {
           this.pda("config"),
           this.pda("bridge"),
           this.config.mint,
-          ...(address ? [address] : []),
+          ...extra,
         ],
         { commitment: "finalized" },
       ),
@@ -115,7 +146,7 @@ export class SolanaObserver {
       launchAccount,
       bridgeAccount,
       mintAccount,
-      statusAccount,
+      ...extraAccounts
     ] = snapshot.value;
     assert.ok(executable?.executable, "mint program is not executable");
     for (const account of [launchAccount, bridgeAccount]) {
@@ -154,7 +185,7 @@ export class SolanaObserver {
     );
     return {
       contextSlot,
-      statusAccount,
+      extra: extraAccounts,
       bridgeEnabled: launch.bridgeEnabled,
       lightClientProgram: bridge.lightClientProgram,
       bridge,
@@ -170,8 +201,13 @@ export class SolanaObserver {
   }
 
   async deployment() {
-    const { contextSlot, bridgeEnabled } = await this.finalizedAccounts();
-    return { contextSlot, bridgeEnabled };
+    const { contextSlot, bridgeEnabled, bridge } =
+      await this.finalizedAccounts();
+    return {
+      contextSlot,
+      bridgeEnabled,
+      perTransferMax: BigInt(bridge.policy.perTransferMax.toString()),
+    };
   }
 
   async mintQuota() {
@@ -194,14 +230,50 @@ export class SolanaObserver {
     return (await this.finalizedAccounts()).lightClientProgram;
   }
 
+  // Mirrors accepts_recipient in mint_transfer (and recipientMints in the node
+  // relayer): a recipient that cannot hold AKT has its record voided. The
+  // accounts can still change between this finalized read and the mint.
+  async recipient(
+    recipient: web3.PublicKey,
+  ): Promise<RecipientCheck["reason"]> {
+    const ata = getAssociatedTokenAddressSync(
+      this.config.mint,
+      recipient,
+      true,
+    );
+    const {
+      bridge,
+      extra: [account = null, token = null],
+    } = await this.finalizedAccounts([recipient, ata]);
+    const owner = account?.owner ?? web3.SystemProgram.programId;
+    const refused =
+      account?.executable === true ||
+      recipient.equals(web3.PublicKey.default) ||
+      recipient.equals(this.pda("mint_authority")) ||
+      owner.equals(TOKEN_PROGRAM_ID) ||
+      owner.equals(TOKEN_2022_PROGRAM_ID);
+    const wallet =
+      owner.equals(web3.SystemProgram.programId) &&
+      web3.PublicKey.isOnCurve(recipient.toBytes());
+    const vault = bridge.policy.vaults.some((key: web3.PublicKey) =>
+      key.equals(recipient),
+    );
+    if (refused || !(wallet || vault)) return "not_a_wallet";
+    return ataUsable(token, this.config.mint, recipient)
+      ? null
+      : "token_account_unusable";
+  }
+
   private statusAddress(record: Record) {
     return statusAddress(this.config.programId, record.id);
   }
 
   async observeFinalized(record: Record): Promise<FinalizedObserved> {
     const address = this.statusAddress(record);
-    const { contextSlot, statusAccount } =
-      await this.finalizedAccounts(address);
+    const {
+      contextSlot,
+      extra: [statusAccount],
+    } = await this.finalizedAccounts([address]);
     if (!statusAccount) return { kind: "absent", contextSlot };
     assert.ok(
       !statusAccount.executable &&
@@ -223,6 +295,7 @@ export class SolanaObserver {
     const slot = BigInt(status.resolvedAtSlot.toString());
     assert.ok(slot > 0n && slot <= contextSlot, "status is not finalized");
     let outcome: Outcome;
+    let voidReason: VoidReason | null = null;
     if ("minted" in status.outcome) {
       assert.equal(
         BigInt(status.outcome.minted.amount.toString()),
@@ -236,6 +309,10 @@ export class SolanaObserver {
       outcome = Outcome.OUTCOME_MINTED;
     } else if ("voided" in status.outcome) {
       outcome = Outcome.OUTCOME_VOIDED;
+      const { reason } = status.outcome.voided;
+      if ("invalidRecipient" in reason) voidReason = "invalid_recipient";
+      else if ("governance" in reason) voidReason = "governance";
+      else throw new Error("unknown void reason");
     } else {
       throw new Error("unknown transfer outcome");
     }
@@ -245,6 +322,7 @@ export class SolanaObserver {
       address,
       status,
       outcome,
+      voidReason,
       slot,
       proofHeight: BigInt(status.proofHeight.toString()),
     };

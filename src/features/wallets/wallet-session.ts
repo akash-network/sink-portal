@@ -16,6 +16,14 @@ const nativeAccount = z.object({
   isNanoLedger: z.boolean(),
 });
 
+// Keplr's WalletConnect client opens these fixed links before each request
+// (KeplrClient stores them as wallet-connect-v2-mobile-link).
+function keplrLink(env: WCClient["env"]) {
+  return env?.os === "android"
+    ? "intent://wcV2#Intent;package=com.chainapsis.keplr;scheme=keplrwallet;end;"
+    : "keplrwallet://wcV2";
+}
+
 export async function akashSigner(
   wallet: Pick<ChainWalletBase, "client" | "chainId" | "isWalletConnected">,
 ): Promise<OfflineSigner> {
@@ -54,7 +62,9 @@ export async function akashSigner(
         )
       )
         throw new Error("Wallet disconnected. Connect again.");
-      if (mobile.redirect) mobile.openApp(false);
+      // openApp would take its link from the WalletConnect explorer listing.
+      if (mobile.isMobile)
+        window.open(keplrLink(mobile.env), "_self", "noreferrer noopener");
       const result = keplrAccount.safeParse(
         await mobile.signClient.request({
           topic: session.topic,

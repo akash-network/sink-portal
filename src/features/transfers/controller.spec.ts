@@ -97,7 +97,10 @@ function discovered(height: number, createdAt: string | null) {
   } satisfies DiscoveredSubmission;
 }
 
-async function connect(history: object) {
+async function connect(
+  history: object,
+  route: (url: URL) => object | undefined = () => undefined,
+) {
   vi.resetModules();
   const signer: OfflineDirectSigner = {
     getAccounts: async () => [
@@ -118,7 +121,7 @@ async function connect(history: object) {
           : url.pathname === "/api/transfers" &&
               url.searchParams.get("sender") === sender
             ? history
-            : { error: "Unavailable in this test" };
+            : (route(url) ?? { error: "Unavailable in this test" });
       return new Response(JSON.stringify(body), {
         status: "error" in body ? 503 : 200,
         headers: { "Content-Type": "application/json" },
@@ -311,5 +314,166 @@ describe("wallet connection cancellation", () => {
     expect(bridge.getSnapshot().sender).toBe(sender);
     bridge.akashAccountChanged("new", undefined);
     expect(bridge.getSnapshot().sender).toBeNull();
+  });
+});
+
+describe("Solana destination refusals", () => {
+  let stop = () => {};
+  afterEach(() => {
+    stop();
+    vi.unstubAllGlobals();
+  });
+  const row = discovered(120, new Date().toISOString());
+  const page = {
+    version: 2,
+    networkKey,
+    sender,
+    transfers: [row],
+    truncated: false,
+  };
+  function refunded(reason: "invalid_recipient" | "governance") {
+    return {
+      version: 2,
+      networkKey,
+      txHash: null,
+      checkedAt: new Date().toISOString(),
+      kind: "deposit",
+      deposit: {
+        id: row.transferId,
+        sender,
+        recipient,
+        amountUakt: row.amountUakt,
+        height: "120",
+      },
+      akash: {
+        status: "refunded",
+        hold: "none",
+        height: "130",
+        timeSeconds: "1800000000",
+        challengeEndSeconds: null,
+        refundsEnabled: true,
+      },
+      solana: {
+        kind: "voided",
+        reason,
+        contextSlot: "500",
+        resolvedSlot: "450",
+        proofHeight: "121",
+      },
+    };
+  }
+
+  it.each([
+    [
+      "invalid_recipient",
+      "signed here",
+      "",
+      "can’t deliver AKT to the earlier address",
+    ],
+    ["governance", "signed here", recipient, ""],
+    [
+      "invalid_recipient",
+      "discovered",
+      "",
+      "can’t deliver AKT to the earlier address",
+    ],
+    ["governance", "discovered", "", "wasn’t sent from this browser"],
+  ] as const)(
+    "Retry after a %s void of a transfer %s pre-fills the destination %j",
+    async (reason, origin, destination, notice) => {
+      const txHash = origin === "signed here" ? "E".repeat(64) : null;
+      if (txHash)
+        localStorage.setItem(STORAGE_KEY, JSON.stringify([{ ...row, txHash }]));
+      const connected = await connect(page, (url) =>
+        url.pathname === "/api/receipt" &&
+        url.searchParams.get("id") === row.transferId
+          ? refunded(reason)
+          : undefined,
+      );
+      stop = connected.stop;
+      await vi.waitFor(() =>
+        expect(
+          connected.bridge.getSnapshot().submissions[0]?.status.retryable,
+        ).toBe(true),
+      );
+      const listed = connected.bridge.getSnapshot().submissions;
+      expect(listed.map((item) => item.txHash)).toEqual([txHash]);
+      connected.bridge.retry(txHash ?? row.transferId);
+      const state = connected.bridge.getSnapshot();
+      expect(state.destination.text).toBe(destination);
+      expect(state.amountText).toBe("1");
+      expect(state.retryOf).toBe(row.transferId);
+      if (destination) {
+        expect(state.destination.source).toBe("retry");
+        expect(state.notice).toBeNull();
+      } else
+        expect(state.notice).toMatchObject({
+          scope: "solana",
+          text: expect.stringContaining(notice),
+        });
+    },
+  );
+
+  it.each([
+    ["not_a_wallet", "not a wallet"],
+    ["token_account_unusable", "token account can’t receive AKT"],
+  ] as const)(
+    "Confirm refuses a %s destination before the balance read and signing",
+    async (reason, text) => {
+      vi.stubGlobal("isSecureContext", true);
+      const requests: string[] = [];
+      const connected = await connect({ ...page, transfers: [] }, (url) => {
+        requests.push(url.pathname);
+        return url.pathname === "/api/recipient"
+          ? {
+              version: 1,
+              address: url.searchParams.get("address"),
+              accepted: false,
+              reason,
+            }
+          : undefined;
+      });
+      stop = connected.stop;
+      expect(connected.bridge.getSnapshot().secure).toBe(true);
+      connected.bridge.setDestination(recipient);
+      connected.bridge.setAmount("1");
+      await connected.bridge.transfer();
+      expect(connected.bridge.getSnapshot().notice).toMatchObject({
+        scope: "transfer",
+        tone: "error",
+        text: expect.stringContaining(text),
+      });
+      // The balance read and signing come later and would replace this notice
+      // with their own error.
+      expect(requests).toContain("/api/recipient");
+    },
+  );
+
+  it("Confirm continues past an accepted destination", async () => {
+    vi.stubGlobal("isSecureContext", true);
+    const requests: string[] = [];
+    const connected = await connect({ ...page, transfers: [] }, (url) => {
+      requests.push(url.pathname);
+      return url.pathname === "/api/recipient"
+        ? {
+            version: 1,
+            address: url.searchParams.get("address"),
+            accepted: true,
+            reason: null,
+          }
+        : undefined;
+    });
+    stop = connected.stop;
+    connected.bridge.setDestination(recipient);
+    connected.bridge.setAmount("1");
+    await connected.bridge.transfer();
+    // The next step reads the live balance over the Akash RPC, which this test
+    // does not serve.
+    expect(requests.slice(requests.indexOf("/api/recipient") + 1)).toContain(
+      "/rpc/akash",
+    );
+    expect(connected.bridge.getSnapshot().notice?.text).not.toMatch(
+      /can’t deliver|can’t receive/,
+    );
   });
 });

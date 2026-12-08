@@ -58,15 +58,38 @@ export interface AkashSettlement {
   challengeEndSeconds: string | null; // null when the on-chain value is zero
   refundsEnabled: boolean;
 }
+// Why the mint program voided a record. invalid_recipient: the destination
+// cannot hold AKT, so sending to it again voids again.
+export type VoidReason = "invalid_recipient" | "governance";
 export type SolanaReceipt =
   | { kind: "unavailable"; message: string }
   | { kind: "absent"; contextSlot: string }
   | {
-      kind: "minted" | "voided";
+      kind: "minted";
+      contextSlot: string;
+      resolvedSlot: string;
+      proofHeight: string;
+    }
+  | {
+      kind: "voided";
+      // Null only in a response from a server that predates the field.
+      reason: VoidReason | null;
       contextSlot: string;
       resolvedSlot: string;
       proofHeight: string;
     };
+
+// GET /api/recipient?address=<Solana key>: the mint program's recipient rule,
+// read at finalized commitment. not_a_wallet: a token, stake, program or other
+// non-wallet account. token_account_unusable: the destination's AKT token
+// account exists but cannot receive AKT. Either voids the transfer. The account
+// can still change before the mint.
+export interface RecipientCheck {
+  version: 1;
+  address: string;
+  accepted: boolean;
+  reason: "not_a_wallet" | "token_account_unusable" | null;
+}
 
 export type ReceiptLookup =
   { kind: "transaction"; hash: string } | { kind: "transfer"; id: string };
