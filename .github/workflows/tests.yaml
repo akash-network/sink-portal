@@ -1,14 +1,15 @@
 name: tests
 
 # The x/sink chain-sdk types are packed from a chain-sdk checkout (not yet in a published npm release).
-# CHAIN_SDK_REF pins the chain-sdk tag akash-network/node uses (go.mod: pkg.akt.dev/go v0.5.0-rc2).
+# CHAIN_SDK_REF pins the commit of the chain-sdk tag akash-network/node uses (go.mod: pkg.akt.dev/go
+# v0.5.0-rc2). A commit cannot move the way a tag can; update it together with node.
 on:
   pull_request:
   push:
     branches: [main]
 
 env:
-  CHAIN_SDK_REF: refs/tags/go/v0.5.0-rc2
+  CHAIN_SDK_REF: 4a0ecebbe398763b1e329d72ce24e05b36676624 # go/v0.5.0-rc2
 
 permissions:
   contents: read
@@ -18,12 +19,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: akash-network/chain-sdk
           ref: ${{ env.CHAIN_SDK_REF }}
           path: .chain-sdk
+          persist-credentials: false
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:

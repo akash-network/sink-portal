@@ -5,7 +5,7 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 sdk=${CHAIN_SDK_DIR:-$repo/../chain-sdk}
 test -f "$sdk/ts/package.json" || { echo "Missing $sdk/ts; set CHAIN_SDK_DIR" >&2; exit 1; }
-npm ci --prefix "$sdk/ts"
+npm ci --ignore-scripts --prefix "$sdk/ts"
 npm run build --prefix "$sdk/ts"
 mkdir -p "$repo/.cache"
 package=$(cd "$sdk/ts" && npm pack --silent --pack-destination "$repo/.cache")

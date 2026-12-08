@@ -8,12 +8,9 @@
 #   docker run -p 8080:8080 -v $PWD/portal.config.json:/etc/sink-portal/portal.config.json:ro sink-portal
 #
 # The config must set "host": "0.0.0.0" to be reachable from outside the container.
-ARG NODE_IMAGE=node:24.14.1-bookworm-slim@sha256:b506e7321f176aae77317f99d67a24b272c1f09f1d10f1761f2773447d8da26c
+ARG NODE_IMAGE=node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530
 
 FROM ${NODE_IMAGE} AS build
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates git python3 make g++ \
-    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY package.json package-lock.json .npmrc ./
 COPY .cache/chain-sdk.tgz .cache/chain-sdk.tgz
