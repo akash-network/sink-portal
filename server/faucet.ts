@@ -9,6 +9,7 @@ import { z } from "zod";
 import { ownerBytes } from "./chain/id";
 import type { PortalConfig } from "./config";
 import { ApiFailure, bridgeConfig } from "./receipts";
+import { akashComet, upstreamFetch } from "./upstream";
 
 const requestSchema = z
   .object({ chain: z.enum(["akash", "solana"]), address: z.string() })
@@ -93,8 +94,8 @@ export function createFaucet(config: PortalConfig) {
           Buffer.from(raw, "hex"),
           "akash",
         );
-        const client = await SigningStargateClient.connectWithSigner(
-          config.akash.rpcUrl,
+        const client = SigningStargateClient.createWithSigner(
+          akashComet(config.akash.rpcUrl, 15_000),
           wallet,
           { broadcastTimeoutMs: 30_000, broadcastPollIntervalMs: 500 },
         );
@@ -126,7 +127,10 @@ export function createFaucet(config: PortalConfig) {
           client.disconnect();
         }
       }
-      const solana = new web3.Connection(config.solana.rpcUrl, "confirmed");
+      const solana = new web3.Connection(config.solana.rpcUrl, {
+        commitment: "confirmed",
+        fetch: upstreamFetch(12_000),
+      });
       const transaction = await solana.requestAirdrop(
         new web3.PublicKey(address),
         2 * web3.LAMPORTS_PER_SOL,

@@ -119,54 +119,37 @@ test.describe("Transfers on the testnet", () => {
     expect(wallets.cosmosSignRequests).toBe(1);
   });
 
-  test("refunds a transfer the mint program cannot deliver", async ({
+  // The mint program voids a transfer to a token account, so the portal checks
+  // the destination before Keplr is asked to sign.
+  test("refuses a destination the mint program cannot deliver", async ({
     page,
-    request,
     network,
+    wallets,
   }) => {
-    test.setTimeout(30 * 60_000);
     const destination = testEnvConfig.E2E_VOIDED_SOLANA_ADDRESS;
     if (!destination)
       throw new Error(
         "Set E2E_VOIDED_SOLANA_ADDRESS to an on-curve SPL token account on this testnet",
       );
+    const broadcasts = await handleBroadcasts(page, "drop");
     const transferPage = new TransferPage(page);
-    const { broadcasts, receipt, transfers, amountUakt } = await submit(page, {
-      mode: "observe",
-      network,
-      destination,
-    });
-    await expect(receipt.dialog).toHaveAccessibleName("Deposit submitted");
-    await receipt.doneButton.click();
-
-    const voided = await waitForOutcome(
-      request,
-      broadcasts.hashes[0],
-      (found) => found?.solana?.kind === "voided",
+    const review = new ReviewDialog(page);
+    await transferPage.goto();
+    await transferPage.connectKeplr();
+    await expect(transferPage.maxButton).toBeEnabled();
+    await transferPage.pasteDestination(destination);
+    await transferPage.enterAmount(
+      formatAkt(network.minTransferUakt || 1_000_000n),
     );
-    const row = transfers.row(voided.deposit.id);
-    await expect(row).toContainText(/Refund pending|Refunded/, {
-      timeout: 60_000,
-    });
+    await transferPage.openReview();
+    await review.acknowledgeAll();
+    await review.confirmButton.click();
 
-    await waitForOutcome(
-      request,
-      broadcasts.hashes[0],
-      (found) => found?.akash?.status === "refunded",
-      25 * 60_000,
+    await expect(review.dialog).toContainText(
+      "Solana can’t deliver AKT to this address.",
     );
-    await expect(row).toContainText("Refunded", { timeout: 60_000 });
-    await expect(row).toContainText("AKT returned to your Keplr wallet");
-
-    await transfers.retryButton(row).click();
-
-    await expect(transferPage.destinationInput).toHaveValue(destination);
-    await expect(transferPage.amountInput).toHaveValue(
-      formatAkt(amountUakt).replace(/\.00$/, ""),
-    );
-    await expect(transferPage.transferCard).toContainText(
-      `Retrying ${voided.deposit.id}. We filled in the amount and address.`,
-    );
+    expect(broadcasts.hashes).toEqual([]);
+    expect(wallets.cosmosSignRequests).toBe(0);
   });
 
   async function submit(

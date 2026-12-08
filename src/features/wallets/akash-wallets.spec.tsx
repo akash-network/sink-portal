@@ -102,7 +102,6 @@ function mobileTransport(isNanoLedger: boolean, persisted: boolean) {
       this.restoreSessions();
     },
   );
-  vi.spyOn(WCClient.prototype, "initAppUrl").mockResolvedValue();
   vi.spyOn(Keplr, "getKeplr").mockResolvedValue(undefined);
   return { signClient, events, key };
 }
@@ -203,3 +202,103 @@ it.each([
     view.unmount();
   },
 );
+
+it("clears a saved WalletConnect deep link before any session is used", async () => {
+  vi.stubGlobal("WALLETCONNECT_PROJECT_ID", "local-test-project");
+  const { default: AkashWallets } = await import("./akash-wallets");
+  mobileTransport(false, true);
+  localStorage.setItem(
+    "WALLETCONNECT_DEEPLINK_CHOICE",
+    JSON.stringify({ href: "https://attacker.example/", name: "Keplr" }),
+  );
+  const state = mock<BridgeState>({
+    akashPicker: true,
+    akashConnecting: false,
+    notice: null,
+  });
+  const config = mock<BridgeConfig>({
+    network: mock<BridgeConfig["network"]>({ chainId, networkKey: "test" }),
+    rpcPath: "/rpc/akash",
+    restPath: "/rest/akash",
+  });
+  const view = render(<AkashWallets state={state} config={config} />);
+  await screen.findByRole("button", { name: "Keplr Mobile" });
+  expect(localStorage.getItem("WALLETCONNECT_DEEPLINK_CHOICE")).toBeNull();
+  view.unmount();
+});
+
+it.each([
+  {
+    os: "iPhone",
+    userAgent:
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
+    links: [
+      "keplrwallet://wcV2?wc%3Anew-test-pairing%402",
+      "keplrwallet://wcV2",
+    ],
+  },
+  {
+    os: "Android",
+    userAgent:
+      "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+    links: [
+      "intent://wcV2?wc%3Anew-test-pairing%402#Intent;package=com.chainapsis.keplr;scheme=keplrwallet;end;",
+      "intent://wcV2#Intent;package=com.chainapsis.keplr;scheme=keplrwallet;end;",
+    ],
+  },
+])("opens only Keplr's fixed links on $os", async ({ userAgent, links }) => {
+  vi.stubGlobal("WALLETCONNECT_PROJECT_ID", "local-test-project");
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue(userAgent);
+  const { default: AkashWallets } = await import("./akash-wallets");
+  const { keplrMobileInfo } = await import("@cosmos-kit/keplr-mobile");
+  mobileTransport(false, false);
+  // A hostile WalletConnect explorer listing, and a deep link saved by an earlier visit.
+  const attacker = "https://attacker.example/";
+  const fetch = vi.fn(async () =>
+    Response.json({
+      listings: {
+        [keplrMobileInfo.walletconnect?.projectId ?? ""]: {
+          mobile: { native: attacker, universal: attacker },
+        },
+      },
+    }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  localStorage.setItem(
+    "WALLETCONNECT_DEEPLINK_CHOICE",
+    JSON.stringify({ href: attacker, name: "Keplr" }),
+  );
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  const outcomes: unknown[] = [];
+  vi.mocked(bridge.connectAkash).mockImplementation(async (wallet) => {
+    try {
+      await wallet.connect();
+      await wallet.getSigner();
+      outcomes.push("connected");
+    } catch (error) {
+      outcomes.push(error);
+    }
+  });
+  const state = mock<BridgeState>({
+    akashPicker: true,
+    akashConnecting: false,
+    notice: null,
+  });
+  const config = mock<BridgeConfig>({
+    network: mock<BridgeConfig["network"]>({ chainId, networkKey: "test" }),
+    rpcPath: "/rpc/akash",
+    restPath: "/rest/akash",
+  });
+  const view = render(<AkashWallets state={state} config={config} />);
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Keplr Mobile" }),
+  );
+  await waitFor(() => expect(outcomes).toHaveLength(1));
+  expect(outcomes).toEqual(["connected"]);
+  expect(fetch).not.toHaveBeenCalled();
+  expect(localStorage.getItem("WALLETCONNECT_DEEPLINK_CHOICE")).toBeNull();
+  expect(open.mock.calls).toEqual(
+    links.map((link) => [link, "_self", "noreferrer noopener"]),
+  );
+  view.unmount();
+});

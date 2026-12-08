@@ -361,8 +361,9 @@ export function TransferCard({
           >
             <RotateCcw className="ico mt-0.5" aria-hidden="true" />
             <p className="text-[13px] leading-[18px]">
-              Retrying {state.retryOf}. We filled in the amount and address.
-              Check both, then review the transfer again.
+              {state.destination.source === "retry"
+                ? `Retrying ${state.retryOf}. We filled in the amount and address. Check both, then review the transfer again.`
+                : `Retrying ${state.retryOf}. We filled in the amount. Check it and the address, then review the transfer again.`}
             </p>
           </div>
         )}

@@ -227,6 +227,7 @@ test("unavailable upstreams log their cause; clients get a generic message", asy
         akashRpc: `http://127.0.0.1:${port}`,
         akashRest: `http://127.0.0.1:${port}`,
         allowedOrigins: new Set(),
+        closed: new AbortController().signal,
       },
     ),
     (error: unknown) =>
@@ -487,16 +488,39 @@ test("owner history is fixed-height, hashless and independent of tx indexing; pr
     mint: "m",
     sinkAddress: sink,
   });
-  const result = await ownerHistory(client, network, sender, 50);
+  const known = new Map<string, string>();
+  const result = await ownerHistory(client, network, sender, 50, known);
   assert.equal(result.version, 2);
   assert.equal(result.truncated, false);
   assert.deepEqual(heights, [50]);
   assert.equal(result.transfers[0].txHash, null);
   assert.equal(result.transfers[0].transferId, testId(7n, 42n, sender));
   assert.equal(result.transfers[0].createdAt, "2026-11-02T12:00:00.000Z");
+  // A request that is over makes no further upstream reads.
+  const over = new AbortController();
+  over.abort();
+  const transfersCalls = (
+    client.transfers as unknown as { mock: { callCount(): number } }
+  ).mock.callCount();
+  await assert.rejects(
+    () => ownerHistory(client, network, sender, 50, new Map(), over.signal),
+    { name: "AbortError" },
+  );
+  assert.equal(
+    (
+      client.transfers as unknown as { mock: { callCount(): number } }
+    ).mock.callCount(),
+    transfersCalls,
+  );
+  // A shared cache reuses the verified block time; a fresh read still fails closed.
   t.mock.method(client.comet, "block", async () => {
     throw new Error("pruned block");
   });
+  assert.equal(
+    (await ownerHistory(client, network, sender, 50, known)).transfers[0]
+      .createdAt,
+    "2026-11-02T12:00:00.000Z",
+  );
   await assert.rejects(
     () => ownerHistory(client, network, sender, 50),
     /pruned/,
@@ -707,8 +731,26 @@ test("v2 receipts expose four native statuses and terminal conflict holds", () =
     maxEpochAmountPerAccount: { denom: "uakt", amount: "1000" },
     maxTransferAmountPerEpoch: { denom: "uakt", amount: "10000" },
   });
-  assert.ok(bridgeLimits(params, true).enabled);
-  assert.equal(bridgeLimits(params, false).enabled, false);
+  assert.ok(bridgeLimits(params, true, 100n).enabled);
+  assert.equal(bridgeLimits(params, false, 100n).enabled, false);
+  assert.equal(bridgeLimits(params, true, 1000n).maxTransferUakt, "100");
+  // The Solana per-transfer mint cap bounds what the portal lets a user sign.
+  assert.deepEqual(
+    [
+      bridgeLimits(params, true, 40n).enabled,
+      bridgeLimits(params, true, 40n).maxTransferUakt,
+    ],
+    [true, "40"],
+  );
+  const minimum = Sink_Params.fromPartial({
+    ...params,
+    minAmountPerTransfer: { denom: "uakt", amount: "50" },
+  });
+  for (const cap of [0n, 40n]) {
+    const limits = bridgeLimits(minimum, true, cap);
+    assert.equal(limits.enabled, false, "no amount can mint");
+    assert.ok(BigInt(limits.minTransferUakt) <= BigInt(limits.maxTransferUakt));
+  }
   for (const field of [
     "minAmountPerTransfer",
     "maxAmountPerTransfer",
@@ -719,6 +761,8 @@ test("v2 receipts expose four native statuses and terminal conflict holds", () =
     if (field !== "maxEpochAmountPerAccount")
       invalid.push({ denom: "uakt", amount: "0" });
     for (const coin of invalid)
-      assert.throws(() => bridgeLimits({ ...params, [field]: coin }, true));
+      assert.throws(() =>
+        bridgeLimits({ ...params, [field]: coin }, true, 100n),
+      );
   }
 });

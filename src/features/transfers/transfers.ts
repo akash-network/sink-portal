@@ -274,12 +274,18 @@ export function transferStatus(
       note: "AKT received on Solana.",
       settled: true,
     };
+  // Solana voids every transfer to a destination that cannot hold AKT.
+  const refused =
+    receipt.solana.kind === "voided" &&
+    receipt.solana.reason === "invalid_recipient";
   if (receipt.akash.status === "refunded")
     return {
       ...base,
       label: "Refunded",
       tone: "error",
-      note: "We couldn’t complete this transfer and returned the AKT to your Keplr wallet.",
+      note: refused
+        ? "Solana can’t deliver AKT to this address, so we returned the AKT to your Keplr wallet."
+        : "We couldn’t complete this transfer and returned the AKT to your Keplr wallet.",
       refunded: true,
       retryable: true,
       settled: true,
@@ -292,7 +298,7 @@ export function transferStatus(
       ...base,
       label: "Refund pending",
       tone: "attention",
-      note: "A refund requires confirmation, an elapsed challenge window and available refund capacity.",
+      note: `${refused ? "Solana can’t deliver AKT to this address. " : ""}A refund requires confirmation, an elapsed challenge window and available refund capacity.`,
     };
   if (receipt.akash.status === "void_requested")
     return {

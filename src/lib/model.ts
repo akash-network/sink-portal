@@ -5,10 +5,12 @@ import type {
   BridgeConfig,
   BridgeReceipt,
   ReceiptLookup,
+  RecipientCheck,
   SavedSubmission,
   SignedSubmission,
   SolanaReceipt,
   TransferHistory,
+  VoidReason,
 } from "../../shared/contracts";
 
 export function record(value: unknown): Record<string, unknown> {
@@ -69,8 +71,10 @@ export type DestinationCheck =
   | { state: "empty" | "incomplete" | "invalid" | "account" }
   | { state: "valid"; address: string };
 // Format feedback for a pasted destination. Shorter text with valid characters
-// is incomplete, not an error. A 32-byte key that is not an on-curve wallet
-// (for example a token account) is rejected before review.
+// is incomplete, not an error. An off-curve key (for example an associated token
+// account) is rejected before review. Account state, such as a token, stake or
+// program account at an on-curve address, is checked by the server before
+// signing (GET /api/recipient).
 export function checkDestination(value: string): DestinationCheck {
   const address = value.trim();
   if (!address) return { state: "empty" };
@@ -303,7 +307,39 @@ function parseSolana(value: unknown): SolanaReceipt {
     proofHeight = uint(v.proofHeight, "proof height");
   if (BigInt(resolvedSlot) === 0n || BigInt(resolvedSlot) > BigInt(contextSlot))
     throw new Error("Unfinalized Solana receipt");
-  return { kind: v.kind, contextSlot, resolvedSlot, proofHeight };
+  if (v.kind === "minted")
+    return { kind: "minted", contextSlot, resolvedSlot, proofHeight };
+  return {
+    kind: "voided",
+    reason: voidReason(v.reason),
+    contextSlot,
+    resolvedSlot,
+    proofHeight,
+  };
+}
+function voidReason(value: unknown): VoidReason | null {
+  // A server that predates the field omits it.
+  if (value === undefined) return null;
+  if (value === "invalid_recipient" || value === "governance") return value;
+  throw new Error("Unknown Solana void reason");
+}
+export function parseRecipient(
+  value: unknown,
+  address: string,
+): RecipientCheck {
+  const v = record(value);
+  if (v.version !== 1 || v.address !== address)
+    throw new Error("Destination check does not match this address");
+  const accepted = bool(v.accepted);
+  const reason =
+    v.reason === null ||
+    v.reason === "not_a_wallet" ||
+    v.reason === "token_account_unusable"
+      ? v.reason
+      : undefined;
+  if (reason === undefined || accepted !== (reason === null))
+    throw new Error("Invalid destination check");
+  return { version: 1, address, accepted, reason };
 }
 export function parseReceipt(value: unknown): BridgeReceipt {
   const v = record(value);

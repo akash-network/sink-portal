@@ -65,6 +65,7 @@ import {
   parseConfig,
   parseHistory,
   parseReceipt,
+  parseRecipient,
   parseLookup,
   parseSaved,
   parseSigned,
@@ -778,6 +779,7 @@ test("Akash-only mint does not claim finalized receipt; elapsed challenge does n
   r.akash.challengeEndSeconds = "1";
   r.solana = {
     kind: "voided",
+    reason: "governance",
     contextSlot: "200",
     resolvedSlot: "190",
     proofHeight: "101",
@@ -1137,7 +1139,7 @@ test("transfer status requires fresh finality and distinguishes refunds from min
   r.akash.status = "refunded";
   assert.equal(status().label, "Needs review");
   r.akash.status = "refund_pending";
-  r.solana.kind = "voided";
+  r.solana = { ...r.solana, kind: "voided", reason: "governance" };
   r.akash.challengeEndSeconds = "1";
   assert.deepEqual(
     [status().label, status().step, status().retryable],
@@ -1487,4 +1489,69 @@ test("a void request is distinct from a Solana void or a paid refund", () => {
   assert.equal(refund.label, "Refund pending");
   assert.equal(refund.refunded, false);
   assert.match(refund.note, /requires confirmation/);
+});
+
+test("a Solana refusal of the destination is kept from receipt to history", () => {
+  const r = receipt();
+  const voided = {
+    kind: "voided" as const,
+    reason: "invalid_recipient" as const,
+    contextSlot: "200",
+    resolvedSlot: "190",
+    proofHeight: "101",
+  };
+  r.solana = voided;
+  r.akash.challengeEndSeconds = "1";
+  r.akash.status = "refund_pending";
+  assert.deepEqual(parseReceipt(r), r);
+  const status = () =>
+    transferStatus({}, { receipt: parseReceipt(r), error: "" });
+  assert.match(
+    status().note,
+    /^Solana can’t deliver AKT to this address\. A refund requires/,
+  );
+  r.akash.status = "refunded";
+  r.akash.challengeEndSeconds = null;
+  assert.deepEqual([status().label, status().retryable], ["Refunded", true]);
+  assert.match(status().note, /^Solana can’t deliver AKT to this address/);
+  r.solana = { ...voided, reason: "governance" };
+  assert.doesNotMatch(status().note, /can’t deliver/);
+  // A server that predates the field omits it. Any other value is refused.
+  const { reason: _omitted, ...older } = voided;
+  const parsed = parseReceipt({ ...r, solana: older });
+  assert.ok(parsed.kind === "deposit" && parsed.solana.kind === "voided");
+  assert.equal(parsed.solana.reason, null);
+  assert.throws(
+    () => parseReceipt({ ...r, solana: { ...voided, reason: "other" } }),
+    /void reason/,
+  );
+});
+
+test("destination checks must name the address and agree with their reason", () => {
+  assert.deepEqual(
+    parseRecipient(
+      { version: 1, address: recipient, accepted: true, reason: null },
+      recipient,
+    ),
+    { version: 1, address: recipient, accepted: true, reason: null },
+  );
+  for (const reason of ["not_a_wallet", "token_account_unusable"] as const)
+    assert.equal(
+      parseRecipient(
+        { version: 1, address: recipient, accepted: false, reason },
+        recipient,
+      ).reason,
+      reason,
+    );
+  const other = base58.encode(ed25519.getPublicKey(new Uint8Array(32).fill(9)));
+  for (const body of [
+    { version: 1, address: other, accepted: true, reason: null },
+    { version: 2, address: recipient, accepted: true, reason: null },
+    { version: 1, address: recipient, accepted: true, reason: "not_a_wallet" },
+    { version: 1, address: recipient, accepted: false, reason: null },
+    { version: 1, address: recipient, accepted: false, reason: "other" },
+    { version: 1, address: recipient, accepted: "yes", reason: null },
+    { version: 1, address: recipient, accepted: true },
+  ])
+    assert.throws(() => parseRecipient(body, recipient), JSON.stringify(body));
 });

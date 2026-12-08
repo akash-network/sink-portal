@@ -93,7 +93,22 @@ function WalletList({
 }
 
 const config = { autoConnect: false };
-const mobile = { appIdentity: { name: "Akash Sink", uri: location.origin } };
+// The portal never asks the Solana wallet to sign, so Mobile Wallet Adapter would never
+// re-check a stored authorization. Ask the wallet on every connect instead.
+const authorizationCache = {
+  get: async () => undefined,
+  set: async () => {},
+  clear: async () => {},
+};
+try {
+  localStorage.removeItem("SolanaMobileWalletAdapterDefaultAuthorizationCache");
+} catch {
+  /* Storage may be unavailable. */
+}
+const mobile = {
+  appIdentity: { name: "Akash Sink", uri: location.origin },
+  authorizationCache,
+};
 export default function SolanaWallets(props: {
   state: BridgeState;
   onClose: () => void;

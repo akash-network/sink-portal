@@ -26,6 +26,12 @@ cp server/config.example.json portal.config.json
 cp .env.example .env.local
 ```
 
+`.npmrc` sets `min-release-age=7` and `ignore-scripts=true`. npm installs only
+package versions published at least seven days earlier, including transitive
+dependencies, and runs no install scripts. Use npm 11.10 or later (Node 24.14.1
+and later bundle it); older npm ignores `min-release-age`. No dependency needs an
+install script: `bigint-buffer` and `tiny-secp256k1` fall back to JavaScript.
+
 Replace the placeholders in `portal.config.json` with the verified Akash chain
 ID and genesis timestamp, Solana genesis hash, RPC endpoints, deployed program,
 and canonical mint. The example's program and mint match the bundled ABI.
@@ -35,7 +41,13 @@ and `.env.local` local; both are ignored by Git.
 The server checks the configured network identities, committed Akash heights,
 Solana account ownership, mint authority, light-client state, and finality before
 returning signing configuration or a completed receipt. A missing or inconsistent
-chain response produces an error, never a fabricated balance or successful mint.
+chain response produces an error.
+
+These checks compare RPC answers with each other and with the configured
+identities; the portal does not verify Akash or Solana state proofs. An RPC
+operator, or anyone who can alter its responses, can misreport balances, history
+and receipts. Use HTTPS endpoints that you run or trust, and use plaintext
+`http:` only for a loopback address or a sidecar on the same host.
 
 ## Development
 
@@ -126,9 +138,26 @@ GoReleaser then publishes:
 - `ghcr.io/akash-network/sink-portal`, a multi-arch image (`linux/amd64`, `linux/arm64`) tagged
   `<version>`, `<short commit>` and `latest` (stable releases only)
 
-`CHAIN_SDK_REF` in the workflows pins chain-sdk to the tag akash-network/node uses
-(`go/v0.5.0-rc2`, from `pkg.akt.dev/go` in node's `go.mod`). Bump it with node. To check a release locally:
+`CHAIN_SDK_REF` in the workflows pins chain-sdk to the commit of the tag akash-network/node uses
+(`go/v0.5.0-rc2`, from `pkg.akt.dev/go` in node's `go.mod`). A commit cannot be moved the way a
+tag can. Bump it with node. To check a release locally:
 `goreleaser release --snapshot --clean`.
+
+## Dependency updates
+
+Renovate (`.github/renovate.json`) opens update PRs for npm packages, the Node.js image and
+`.nvmrc`, and the pinned GitHub Actions. It raises an update only after the release is seven
+days old, security fixes included, and keeps Node.js on the 24 LTS line. Major updates wait
+for approval on the Dependency Dashboard issue. Renovate does not update the chain-sdk
+tarball; `CHAIN_SDK_REF` moves with node.
+
+Lock file maintenance is off: Renovate rebuilds the lock file from scratch, which needs the
+packed chain-sdk, and only CI packs it. To refresh transitive packages, run `npm run sdk`,
+`node scripts/unpin-sdk.mjs` and `npm update`; the `.npmrc` age limit still applies. Turn
+lock file maintenance on once chain-sdk with x/sink is published to npm.
+
+To ship an urgent fix sooner, tick it on the Dependency Dashboard and add
+`min-release-age-exclude[]=<package>` to `.npmrc` for that update only.
 
 ## Source layout
 
@@ -176,7 +205,7 @@ Serve over HTTPS. The portal server includes these wallet transports in its
 `Content-Security-Policy` alongside same-origin API traffic:
 
 ```text
-connect-src 'self' https://explorer-api.walletconnect.com https://relay.walletconnect.com https://relay.walletconnect.org wss://relay.walletconnect.com wss://relay.walletconnect.org https://verify.walletconnect.com https://verify.walletconnect.org https://pulse.walletconnect.org https://echo.walletconnect.com ws://localhost:*;
+connect-src 'self' https://relay.walletconnect.com https://relay.walletconnect.org wss://relay.walletconnect.com wss://relay.walletconnect.org https://verify.walletconnect.com https://verify.walletconnect.org https://pulse.walletconnect.org https://echo.walletconnect.com ws://localhost:*;
 frame-src 'self' https://verify.walletconnect.com https://verify.walletconnect.org;
 ```
 
@@ -184,10 +213,18 @@ Keep the other directives, including `script-src 'self'`. The loopback WebSocket
 is Android’s local wallet transport. Preserve these allowances in any reverse
 proxy that adds its own Content-Security-Policy header. See [Reown’s CSP guidance](https://docs.reown.com/advanced/security/content-security-policy).
 
-A wallet-browser handoff carries only the unsigned amount, destination and network
-identity in the URL fragment. Reloads retain the same draft in session storage for
-30 minutes. A new browser must reconnect and review; no signed transaction or
-wallet authorization is carried across.
+Every response also carries `Cross-Origin-Opener-Policy: same-origin-allow-popups` and
+`X-Frame-Options: DENY`, and `Strict-Transport-Security` when `origin` is HTTPS.
+The server answers only origin-form request targets on its configured origin;
+`//host/...` and absolute-form targets get 400.
+
+A wallet-browser handoff carries only the unsigned amount and network identity in
+the URL fragment. Anyone can write such a link, so the portal never takes the
+destination from one: connect the Solana wallet or paste the address in the wallet
+browser. Reloads retain this tab's own draft, destination included, in session
+storage for 30 minutes, and that draft takes precedence over a link. A new browser
+must reconnect and review; no signed transaction or wallet authorization is
+carried across.
 
 Before deployment, verify real Keplr Mobile pairing, Android wallet handoff and an
 iPhone wallet-browser transfer on the served origin. Local browser fixtures do not
@@ -229,6 +266,15 @@ The receipt API exposes `transfer_pending`, `minted`, `refund_pending` and
 mint can still need dispute resolution. Passing a challenge deadline does not
 prove that the refund was paid.
 
+The Solana mint program voids a record whose destination cannot hold AKT: a
+token, stake or program account, or a wallet whose AKT token account is frozen
+or belongs to someone else. Before signing, the portal calls
+`GET /api/recipient?address=<Solana key>`, which applies the program's rule at
+finalized commitment, and refuses those destinations. The account can still
+change before the mint. A voided receipt carries `reason` (`invalid_recipient`
+or `governance`), and Retry after an `invalid_recipient` void restores only the
+amount.
+
 `GET /api/transfers?sender=<owner>` returns the owner's newest 100 records at
 one committed height, newest first, with a required `truncated` flag. Older
 transfers remain accessible by ID or transaction hash. Discovered rows have
@@ -239,7 +285,10 @@ last in ledger-ID order, newest first, with "Date unavailable".
 The portal keeps discovered rows in memory and merges them with matching signed
 submissions. Browser storage keeps only submissions signed in this browser;
 discovery cannot evict pending, rejected or older-network receipts. Transaction
-lookup still binds the signed message and response to the committed record.
+lookup checks the signed message against the record the Akash RPC returns; the
+transaction's result code and the record are not proven. Retry of a discovered
+row restores only the amount: its destination comes from the Akash RPC, not from
+a transfer signed in this browser.
 
 Version-2 history uses `akt-bridge-submissions-v2`. The previous
 `akt-bridge-submissions-v1` entry remains read-only. Older numeric IDs are never
@@ -249,7 +298,9 @@ Displayed limits are uakt amounts. The account cap may be zero for unlimited
 account sending. The minimum is positive while deposits are enabled and may be zero
 while paused. The maximum and aggregate cap remain positive. Account and aggregate
 caps can be lower than the transfer maximum; the portal bounds input by the smallest
-applicable cap. Current epoch consumption can reduce the remaining allowance further.
+applicable cap. The maximum in `/api/config` is also capped at the Solana program's
+per-transfer mint limit, and deposits show as paused while that limit is below the
+Akash minimum, because Solana would not mint them. Current epoch consumption can reduce the remaining allowance further.
 Account and aggregate allowances reset when Akash's existing `x/epochs`
 module advances its `day` record. Its duration and start are configured in
 epochs genesis. The portal does not infer a reset from local time. Solana

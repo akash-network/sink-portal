@@ -300,7 +300,7 @@ test("wallet dialogs keep keyboard focus inside and return it to each opener", a
   expect(errors).toEqual([]);
 });
 
-test("wallet-browser handoff restores only an unsigned draft", async ({
+test("wallet-browser handoff restores only an unsigned amount", async ({
   page,
 }) => {
   const { view, wallets, errors } = await setup(page);
@@ -314,7 +314,8 @@ test("wallet-browser handoff restores only an unsigned draft", async ({
     `/#wallet?${new URLSearchParams({ draft: JSON.stringify(draft) })}`,
   );
   await page.reload();
-  await expect(view.destinationInput).toHaveValue(solanaDestination());
+  // Anyone can write a link, so it never sets the destination.
+  await expect(view.destinationInput).toHaveValue("");
   await expect(view.amountInput).toHaveValue("3");
   await expect(
     page.getByText("Invalid transaction link.", { exact: false }),

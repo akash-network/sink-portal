@@ -6,7 +6,10 @@ import {
   mobileWalletUrl,
 } from "./wallet-draft";
 import { walletNetwork } from "../../../e2e/fixture/wallet-network";
-import { solanaDestination } from "../../../e2e/fixture/wallet/test-wallets";
+import {
+  otherSolanaDestination,
+  solanaDestination,
+} from "../../../e2e/fixture/wallet/test-wallets";
 import { checkDestination } from "../../lib/model";
 
 const config = walletNetwork();
@@ -48,9 +51,28 @@ describe("unsigned wallet handoff", () => {
       ),
     ).toEqual(draft);
   });
+  it("lets a link suggest only an amount and never replace this tab's draft", () => {
+    const link = `#wallet?${new URLSearchParams({ draft: JSON.stringify(draft) })}`;
+    history.replaceState(null, "", link);
+    expect(takeDraft(draft.networkKey)).toMatchObject({
+      recipient: "",
+      amountUakt: "2000000",
+    });
+    expect(location.hash).toBe("#transfer");
+    const own = {
+      ...draft,
+      recipient: otherSolanaDestination(),
+      amountUakt: "5",
+    };
+    saveDraft(own);
+    history.replaceState(null, "", link);
+    expect(takeDraft(draft.networkKey)).toEqual(own);
+  });
   it.each(["Phantom", "Solflare"] as const)(
-    "opens the same portal inside %s with only an unsigned draft",
+    "opens the same portal inside %s with only an unsigned amount",
     (wallet) => {
+      // A path that parses as another host must not move the handoff off this origin.
+      history.replaceState(null, "", `${location.origin}//evil.example/`);
       const url = new URL(
         mobileWalletUrl(
           wallet,
@@ -73,9 +95,16 @@ describe("unsigned wallet handoff", () => {
         ),
       );
       expect(target.origin).toBe(location.origin);
+      expect(target.pathname).toBe("/");
+      const sent: unknown = JSON.parse(
+        new URLSearchParams(target.hash.slice("#wallet?".length)).get(
+          "draft",
+        ) ?? "null",
+      );
+      expect(sent).toMatchObject({ recipient: "", amountUakt: "2000000" });
       history.replaceState(null, "", target.href);
       expect(takeDraft(draft.networkKey)).toMatchObject({
-        recipient: draft.recipient,
+        recipient: "",
         amountUakt: "2000000",
       });
       expect(location.hash).toBe("#transfer");
