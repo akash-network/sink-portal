@@ -1,0 +1,90 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Every update waits until its release is at least 7 days old. npm enforces the same age for transitive packages through min-release-age in .npmrc.",
+  "extends": ["config:best-practices"],
+  "labels": ["dependencies"],
+  "rangeStrategy": "pin",
+  "minimumReleaseAge": "7 days",
+  "minimumReleaseAgeBehaviour": "timestamp-required",
+  "internalChecksFilter": "strict",
+  "prConcurrentLimit": 5,
+  "prHourlyLimit": 2,
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "minimumReleaseAge": "7 days"
+  },
+  "lockFileMaintenance": {
+    "description": "Off until @akashnetwork/chain-sdk with x/sink is on npm. Renovate rebuilds the lock file from scratch, which needs .cache/chain-sdk.tgz, and only CI packs it.",
+    "enabled": false,
+    "schedule": ["before 6am on monday"]
+  },
+  "packageRules": [
+    {
+      "description": "Hold every release for 7 days, including npm packages (config:best-practices uses 3 days for npm).",
+      "matchPackageNames": ["*"],
+      "minimumReleaseAge": "7 days"
+    },
+    {
+      "description": "Lock file maintenance has no single release date. npm's min-release-age=7 in .npmrc holds each resolved package for 7 days.",
+      "matchUpdateTypes": ["lockFileMaintenance"],
+      "minimumReleaseAge": null
+    },
+    {
+      "description": "Major updates need code changes. Request them from the Dependency Dashboard.",
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Stay on the Node.js 24 LTS line.",
+      "matchDepNames": ["node", "@types/node"],
+      "allowedVersions": "/^24\\./"
+    },
+    {
+      "description": "Update the image runtime and .nvmrc together.",
+      "matchDepNames": ["node"],
+      "matchManagers": ["dockerfile", "nvm"],
+      "groupName": "Node.js runtime"
+    },
+    {
+      "matchPackageNames": ["@cosmjs/**", "cosmjs-types"],
+      "groupName": "CosmJS"
+    },
+    {
+      "matchPackageNames": ["@cosmos-kit/**"],
+      "groupName": "Cosmos Kit"
+    },
+    {
+      "matchPackageNames": ["@solana/**", "@coral-xyz/**"],
+      "groupName": "Solana"
+    },
+    {
+      "matchPackageNames": ["playwright", "@playwright/test"],
+      "groupName": "Playwright"
+    },
+    {
+      "matchPackageNames": ["vite", "vitest", "@vitejs/**"],
+      "groupName": "Vite and Vitest"
+    },
+    {
+      "matchPackageNames": ["tailwindcss", "@tailwindcss/**"],
+      "groupName": "Tailwind CSS"
+    },
+    {
+      "matchPackageNames": ["@testing-library/**", "jsdom"],
+      "groupName": "Testing Library"
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "groupName": "GitHub Actions"
+    },
+    {
+      "matchDepNames": ["goreleaser/goreleaser"],
+      "groupName": "GitHub Actions"
+    },
+    {
+      "description": "Packed from akash-network/chain-sdk at the commit akash-network/node pins (CHAIN_SDK_REF in the workflows). Update it with node.",
+      "matchPackageNames": ["@akashnetwork/chain-sdk"],
+      "enabled": false
+    }
+  ]
+}
