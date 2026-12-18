@@ -127,11 +127,31 @@ test("[desktop] Akash picker uses Cosmos Kit and the configured private chain", 
   const { wallets, view, errors } = await setup(page);
   await view.connectKeplr();
   await expect(view.transferCard).toContainText(wallets.akashAddress);
+  const akt = { coinDenom: "AKT", coinMinimalDenom: "uakt", coinDecimals: 6 };
   expect(wallets.suggestedChains).toEqual([
     {
       chainId: walletNetwork().network.chainId,
+      chainName: "Akash Sink Testnet",
       rpc: "http://127.0.0.1:4178/rpc/akash",
       rest: "http://127.0.0.1:4178/rest/akash",
+      bip44: { coinType: 118 },
+      bech32Config: {
+        bech32PrefixAccAddr: "akash",
+        bech32PrefixAccPub: "akashpub",
+        bech32PrefixValAddr: "akashvaloper",
+        bech32PrefixValPub: "akashvaloperpub",
+        bech32PrefixConsAddr: "akashvalcons",
+        bech32PrefixConsPub: "akashvalconspub",
+      },
+      currencies: [akt],
+      stakeCurrency: akt,
+      feeCurrencies: [
+        {
+          ...akt,
+          gasPriceStep: { low: 0.025, average: 0.025, high: 0.025 },
+        },
+      ],
+      features: [],
     },
   ]);
   expect(wallets.cosmosSignRequests).toBe(0);

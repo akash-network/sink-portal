@@ -13,6 +13,7 @@ ARG NODE_IMAGE=node:24.24.0-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738
 FROM ${NODE_IMAGE} AS build
 WORKDIR /app
 COPY package.json package-lock.json .npmrc ./
+COPY src/features/wallets/keplr-chain ./src/features/wallets/keplr-chain
 COPY .cache/chain-sdk.tgz .cache/chain-sdk.tgz
 COPY scripts/unpin-sdk.mjs scripts/unpin-sdk.mjs
 RUN node scripts/unpin-sdk.mjs && npm ci
@@ -35,6 +36,7 @@ ENV NODE_ENV=production \
 WORKDIR /app
 COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/src/features/wallets/keplr-chain ./src/features/wallets/keplr-chain
 COPY --from=build /app/build ./build
 COPY --from=build /app/dist ./dist
 USER node

@@ -32,6 +32,7 @@ archives:
       - build/server.cjs
       - package.json
       - package-lock.json
+      - src/features/wallets/keplr-chain
       - server/config.example.json
       - Dockerfile
       - LICENSE

@@ -20,7 +20,7 @@ test.describe("Wallet connections", () => {
         wallets.akashAddress,
       );
       await expect(transferPage.header).toContainText("0.00 AKT");
-      expect(wallets.suggestedChains).toEqual([
+      expect(wallets.suggestedChains).toMatchObject([
         {
           chainId: network.chainId,
           rpc: new URL("/rpc/akash", baseURL).href,

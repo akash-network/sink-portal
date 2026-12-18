@@ -21,6 +21,7 @@ release yet, so pack the SDK dependency from a checkout with the sink API:
 
 ```bash
 CHAIN_SDK_DIR=../chain-sdk npm run sdk
+node scripts/unpin-sdk.mjs
 npm ci
 cp server/config.example.json portal.config.json
 cp .env.example .env.local
@@ -29,8 +30,9 @@ cp .env.example .env.local
 `.npmrc` sets `min-release-age=7` and `ignore-scripts=true`. npm installs only
 package versions published at least seven days earlier, including transitive
 dependencies, and runs no install scripts. Use npm 11.10 or later (Node 24.14.1
-and later bundle it); older npm ignores `min-release-age`. No dependency needs an
-install script: `bigint-buffer` and `tiny-secp256k1` fall back to JavaScript.
+and later bundle it). The SDK packing step can produce a different tarball hash
+on each machine. Like CI, the setup above removes only that local integrity entry
+before installing. Keep that temporary lockfile change out of commits.
 
 Replace the placeholders in `portal.config.json` with the verified Akash chain
 ID and genesis timestamp, Solana genesis hash, RPC endpoints, deployed program,
@@ -150,6 +152,17 @@ Renovate (`.github/renovate.json`) opens update PRs for npm packages, the Node.j
 days old, security fixes included, and keeps Node.js on the 24 LTS line. Major updates wait
 for approval on the Dependency Dashboard issue. Renovate does not update the chain-sdk
 tarball; `CHAIN_SDK_REF` moves with node.
+
+The portal supplies [its own Akash chain description](src/features/wallets/keplr-chain/index.ts)
+for Cosmos Kit's `@chain-registry/keplr` import. This keeps the legacy Keplr crypto
+and protobuf dependencies out of the portal. Keplr still handles signing. When
+upgrading Cosmos Kit, check the chain suggestion in `npm run test:wallets`.
+
+The other security overrides select the patched TOML parser for Anchor,
+Jayson 5 for Solana RPC, and UUID 11 for packages that request UUID 9.
+SPL Token uses LayerZero's JavaScript integer conversions in place of the
+unpatched native `bigint-buffer` package. Recheck these overrides with
+`npm ls --all`, `npm audit`, and `npm test` when upgrading their callers.
 
 Lock file maintenance is off: Renovate rebuilds the lock file from scratch, which needs the
 packed chain-sdk, and only CI packs it. To refresh transitive packages, run `npm run sdk`,

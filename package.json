@@ -29,6 +29,7 @@
   "dependencies": {
     "@akashnetwork/chain-sdk": "file:.cache/chain-sdk.tgz",
     "@bufbuild/protobuf": "2.17.0",
+    "@chain-registry/keplr": "file:src/features/wallets/keplr-chain",
     "@coral-xyz/anchor": "0.32.1",
     "@cosmjs/encoding": "0.39.0",
     "@cosmjs/proto-signing": "0.39.0",
@@ -86,14 +87,25 @@
     "vitest-mock-extended": "5.1.1"
   },
   "overrides": {
+    "@chain-registry/keplr": "$@chain-registry/keplr",
+    "@coral-xyz/anchor": {
+      "toml": "5.0.1"
+    },
     "@cosmos-kit/core": {
       "@cosmjs/amino": "0.39.0",
       "@cosmjs/proto-signing": "$@cosmjs/proto-signing",
       "@cosmjs/stargate": "$@cosmjs/stargate",
       "@cosmjs/cosmwasm-stargate": "0.39.0"
     },
+    "@solana/buffer-layout-utils": {
+      "bigint-buffer": "npm:@layerzerolabs/bigint-buffer-shim@4.0.24"
+    },
     "@solana/connector": {
       "zod": "$zod"
-    }
+    },
+    "@solana/web3.js": {
+      "jayson": "5.1.0"
+    },
+    "uuid@9": "11.1.1"
   }
 }

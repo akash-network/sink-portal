@@ -114,6 +114,41 @@ async function fixture(t: TestContext) {
   };
 }
 
+test("SPL mint supply preserves the full little-endian u64", () => {
+  const mint = Buffer.alloc(MintLayout.span);
+  const offset = MintLayout.offsetOf("supply");
+  assert.ok(offset !== undefined);
+  const supply = 0xfedcba9876543210n;
+  mint.writeBigUInt64LE(supply, offset);
+  const decoded = MintLayout.decode(mint);
+  assert.equal(decoded.supply, supply);
+  const encoded = Buffer.alloc(MintLayout.span);
+  MintLayout.encode(decoded, encoded);
+  assert.deepEqual(encoded, mint);
+});
+
+test("Solana RPC returns a finalized slot and propagates RPC errors", async () => {
+  const rpc = new web3.Connection("http://127.0.0.1:8899", {
+    fetch: async (_, init) => {
+      const request = JSON.parse(String(init?.body));
+      assert.equal(request.jsonrpc, "2.0");
+      assert.equal(typeof request.id, "string");
+      const reply = { jsonrpc: "2.0", id: request.id };
+      if (request.method === "getSlot") {
+        assert.deepEqual(request.params, [{ commitment: "finalized" }]);
+        return Response.json({ ...reply, result: 123 });
+      }
+      assert.equal(request.method, "getGenesisHash");
+      return Response.json({
+        ...reply,
+        error: { code: -32000, message: "Genesis unavailable" },
+      });
+    },
+  });
+  assert.equal(await rpc.getSlot("finalized"), 123);
+  await assert.rejects(rpc.getGenesisHash(), /Genesis unavailable/);
+});
+
 test("portal reads finalized mint without requiring pruned block evidence", async (t) => {
   const f = await fixture(t);
   const result = await f.observer.observeFinalized(f.record);

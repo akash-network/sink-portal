@@ -1,4 +1,5 @@
 import { JSONUint8Array } from "@keplr-wallet/provider-extension/build/uint8-array";
+import type { Keplr } from "@keplr-wallet/provider-extension";
 import { base58 } from "@scure/base";
 import { toBech32 } from "@cosmjs/encoding";
 import type { Page } from "@playwright/test";
@@ -11,17 +12,13 @@ export interface WalletSession {
   solanaAddress: string;
   cosmosSignRequests: number;
   solanaSignRequests: number;
-  suggestedChains: { chainId: string; rpc: string; rest: string }[];
+  suggestedChains: SuggestedChain[];
   switchSolanaAccount(address: string): Promise<void>;
   disconnectSolana(): Promise<void>;
   changeKeplrAccount(): Promise<void>;
 }
 
-interface SuggestedChain {
-  chainId: string;
-  rpc: string;
-  rest: string;
-}
+type SuggestedChain = Parameters<Keplr["experimentalSuggestChain"]>[0];
 
 interface WalletBindings {
   __e2eKeplrRequest(method: string, args: unknown): Promise<unknown>;
@@ -97,11 +94,7 @@ export async function injectWallets(
           const chain = args[0] as SuggestedChain;
           if (chain.chainId !== options.chainId)
             throw new Error("Unexpected chain");
-          session.suggestedChains.push({
-            chainId: chain.chainId,
-            rpc: chain.rpc,
-            rest: chain.rest,
-          });
+          session.suggestedChains.push(chain);
           suggested = true;
         } else if (method === "getKey" || method === "enable") {
           if (args[0] !== options.chainId) throw new Error("Unexpected chain");
